@@ -59,8 +59,9 @@ jobs:
           $raw = Get-Content version.py -Raw
           if ($raw -notmatch 'APP_VERSION = "([^"]+)"') { throw "version.py has no APP_VERSION" }
           $best = Get-Parts $Matches[1]
-          $release = gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq .tagName 2>$null
-          if ($LASTEXITCODE -eq 0 -and $release) {
+          $release = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq ".[0].tagName"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read the latest release" }
+          if ($release) {
             $released = Get-Parts $release
             if ((Compare-Parts $released $best) -gt 0) { $best = $released }
           }
@@ -71,6 +72,7 @@ jobs:
           "version=$next" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=v$next" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Release version $next"
+          exit 0
 
       - name: Build
         env:
