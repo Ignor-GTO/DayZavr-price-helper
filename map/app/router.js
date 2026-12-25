@@ -1,0 +1,439 @@
+// Общий маршрутизатор по дорогам DayZ (для 2D и 3D карт)
+(() => {
+  'use strict';
+
+  const CELL = 250;
+  // скорости (м/с) для весов A*: [0: бездорожье, 1: трасса, 2: асфальт/город, 3: грунтовка, 4: тропа]
+  const SPD_CAR  = [2.0, 21.0, 15.0, 10.0, 3.2];
+  const SPD_FOOT = [4.5,  5.6,  5.6,  5.5, 5.5];
+  const CLS_NAME = { 0: 'бездорожье', 1: 'трассу', 2: 'асфальт', 3: 'грунтовку', 4: 'тропу' };
+  const CLS_COLOR = { 0: '#9aa3a0', 1: '#3b82f6', 2: '#38bdf8', 3: '#f59e0b', 4: '#a3e635' };
+  // допуск упрощения пути (м): 1.2 м сохраняет плавную дугу дороги без срезки по траве
+  const SIMPLIFY_CAR = 1.2;
+  const SIMPLIFY_FOOT = 1.0;
+
+  const cache = new Map();
+
+  function buildGraph(key) {
+    if (cache.has(key)) return cache.get(key);
+    const raw = window.DZ_ROADS && window.DZ_ROADS[key];
+    if (!raw || !raw.n || !raw.e) return null;
+    const n = raw.n, e = raw.e;
+    const V = n.length >> 1;
+    const adj = new Array(V);
+    for (let i = 0; i < V; i++) adj[i] = [];
+    for (let i = 0; i < e.length; i += 3) {
+      const u = e[i], v = e[i + 1], cls = e[i + 2];
+      const d = Math.hypot(n[v * 2] - n[u * 2], n[v * 2 + 1] - n[u * 2 + 1]);
+      adj[u].push(v, d, cls);
+      adj[v].push(u, d, cls);
+    }
+    const grid = new Map();
+    for (let i = 0; i < V; i++) {
+      if (!adj[i].length) continue;
+      const gx = (n[i * 2] / CELL) | 0, gz = (n[i * 2 + 1] / CELL) | 0;
+      const k = (gx << 12) | gz;
+      let b = grid.get(k);
+      if (!b) grid.set(k, (b = []));
+      b.push(i);
+    }
+    const g = { n, V, adj, grid };
+    cache.set(key, g);
+    return g;
+  }
+
+  // Ближайшее РЕБРО дороги (проекция точки на отрезок), а не ближайший узел:
+  // точка на обочине привязывается к своей дороге, а не к далёкому узлу соседнего куска.
+  function nearestEdge(g, x, z, maxR = 2500) {
+    const gx = (x / CELL) | 0, gz = (z / CELL) | 0;
+    const maxRing = Math.ceil(maxR / CELL);
+    let best = null;
+    for (let r = 0; r <= maxRing; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dz = -r; dz <= r; dz++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const b = g.grid.get(((gx + dx) << 12) | (gz + dz));
+          if (!b) continue;
+          for (let i = 0; i < b.length; i++) {
+            const u = b[i];
+            const nb = g.adj[u];
+            for (let j = 0; j < nb.length; j += 3) {
+              const v = nb[j], len = nb[j + 1], cls = nb[j + 2];
+              const ax = g.n[u * 2], az = g.n[u * 2 + 1];
+              const vx = g.n[v * 2] - ax, vz = g.n[v * 2 + 1] - az;
+              const l2 = vx * vx + vz * vz || 1;
+              let t = ((x - ax) * vx + (z - az) * vz) / l2;
+              t = t < 0 ? 0 : t > 1 ? 1 : t;
+              const px = ax + t * vx, pz = az + t * vz;
+              const d2 = (px - x) * (px - x) + (pz - z) * (pz - z);
+              if (!best || d2 < best.d2) best = { d2, u, v, len, cls, t, px, pz };
+            }
+          }
+        }
+      }
+      if (best && (r * CELL) * (r * CELL) > best.d2) break;
+    }
+    return best;
+  }
+
+  // Несколько кандидатов-рёбер рядом с точкой (в пределах +SLACK м от ближайшего).
+  // A* потом выбирает, с какого из них реально быстрее выехать: точка в поле
+  // может быть одинаково близко к двум дорогам, а связаны они по-разному.
+  function nearestEdges(g, x, z, maxR = 2500, slack = 90, maxN = 8) {
+    const first = nearestEdge(g, x, z, maxR);
+    if (!first) return [];
+    const R2 = Math.sqrt(first.d2) + slack;
+    const rings = Math.ceil(R2 / CELL);
+    const gx = (x / CELL) | 0, gz = (z / CELL) | 0;
+    const seen = new Map();
+    for (let dx = -rings; dx <= rings; dx++) {
+      for (let dz = -rings; dz <= rings; dz++) {
+        const b = g.grid.get(((gx + dx) << 12) | (gz + dz));
+        if (!b) continue;
+        for (const u of b) {
+          const nb = g.adj[u];
+          for (let j = 0; j < nb.length; j += 3) {
+            const v = nb[j], len = nb[j + 1], cls = nb[j + 2];
+            const key = u < v ? u * g.V + v : v * g.V + u;
+            if (seen.has(key)) continue;
+            const ax = g.n[u * 2], az = g.n[u * 2 + 1];
+            const vx = g.n[v * 2] - ax, vz = g.n[v * 2 + 1] - az;
+            const l2 = vx * vx + vz * vz || 1;
+            let t = ((x - ax) * vx + (z - az) * vz) / l2;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const px = ax + t * vx, pz = az + t * vz;
+            const d2 = (px - x) * (px - x) + (pz - z) * (pz - z);
+            if (Math.sqrt(d2) > R2) { seen.set(key, true); continue; }
+            seen.set(key, { d2, u, v, len, cls, t, px, pz });
+          }
+        }
+      }
+    }
+    const list = [];
+    for (const val of seen.values()) if (val !== true) list.push(val);
+    list.sort((p, q) => p.d2 - q.d2);
+    return list.slice(0, maxN);
+  }
+
+  // Бинарная куча для A*
+  class MinHeap {
+    constructor() { this.k = []; this.v = []; }
+    push(key, val) {
+      const k = this.k, v = this.v;
+      let i = k.length; k.push(key); v.push(val);
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (k[p] <= key) break;
+        k[i] = k[p]; v[i] = v[p]; i = p;
+      }
+      k[i] = key; v[i] = val;
+    }
+    pop() {
+      const k = this.k, v = this.v;
+      const top = v[0];
+      const lk = k.pop(), lv = v.pop();
+      if (k.length) {
+        let i = 0, len = k.length;
+        while (true) {
+          let l = i * 2 + 1, r = l + 1, s = i;
+          if (l < len && k[l] < lk) s = l;
+          if (r < len && k[r] < (s === i ? lk : k[s])) s = r;
+          if (s === i) break;
+          k[i] = k[s]; v[i] = v[s]; i = s;
+        }
+        k[i] = lk; v[i] = lv;
+      }
+      return top;
+    }
+    get size() { return this.k.length; }
+  }
+
+  // A* от двух концов ребра старта до двух концов ребра финиша.
+  // Стоимость — время (с); стартовые/финишные «хвосты» считаются по проекции точки на ребро.
+  // Съезд с обочины до дороги (≈3 м/с) — учитываем как время, чтобы выбирать «правильный» кандидат
+  const OFF_ROAD_SPEED = 3.0;
+
+  function edgeAstar(g, eAs, eBs, mode) {
+    const { n, V, adj } = g;
+    const spd = mode === 'foot' ? SPD_FOOT : SPD_CAR;
+    const maxS = mode === 'foot' ? 5.6 : 21.0;
+    const sp = (c) => spd[c] || 5.0;
+    const tgt = eBs[0];
+    const hx = tgt.px, hz = tgt.pz;
+    const h = (u) => Math.hypot(n[u * 2] - hx, n[u * 2 + 1] - hz) / maxS;
+
+    // Хвосты до концов рёбер B (с учётом съезда с обочины)
+    const goalCost = new Map();
+    const putGoal = (node, c) => { if (c < (goalCost.get(node) ?? Infinity)) goalCost.set(node, c); };
+    for (const eB of eBs) {
+      const conn = eB.d2 > 0 ? Math.sqrt(eB.d2) / OFF_ROAD_SPEED : 0;
+      putGoal(eB.u, conn + eB.t * eB.len / sp(eB.cls));
+      putGoal(eB.v, conn + (1 - eB.t) * eB.len / sp(eB.cls));
+    }
+
+    const gScore = new Float64Array(V).fill(Infinity);
+    const prev = new Int32Array(V).fill(-1);
+    const prevCls = new Uint8Array(V);
+    const closed = new Uint8Array(V);
+    const heap = new MinHeap();
+    for (const eA of eAs) {
+      const conn = Math.sqrt(eA.d2) / OFF_ROAD_SPEED;
+      const starts = [
+        [eA.u, conn + eA.t * eA.len / sp(eA.cls)],
+        [eA.v, conn + (1 - eA.t) * eA.len / sp(eA.cls)],
+      ];
+      for (const [u, c] of starts) {
+        if (c < gScore[u]) {
+          gScore[u] = c;
+          prevCls[u] = eA.cls;
+          heap.push(c + h(u), u);
+        }
+      }
+    }
+
+    let bestEnd = -1, bestTot = Infinity;
+    while (heap.size) {
+      const u = heap.pop();
+      if (closed[u]) continue;
+      if (gScore[u] + h(u) >= bestTot) break;
+      closed[u] = 1;
+      const gc = goalCost.get(u);
+      if (gc !== undefined && gScore[u] + gc < bestTot) {
+        bestTot = gScore[u] + gc;
+        bestEnd = u;
+      }
+      const gu = gScore[u];
+      const nb = adj[u];
+      for (let i = 0; i < nb.length; i += 3) {
+        const v = nb[i];
+        if (closed[v]) continue;
+        const d = nb[i + 1], cls = nb[i + 2];
+        const ng = gu + d / sp(cls);
+        if (ng < gScore[v]) {
+          gScore[v] = ng;
+          prev[v] = u;
+          prevCls[v] = cls;
+          heap.push(ng + h(v), v);
+        }
+      }
+    }
+    if (bestEnd < 0) return null;
+    const path = [];
+    for (let u = bestEnd; u >= 0; u = prev[u]) path.push({ u, cls: prevCls[u] || 2 });
+    path.reverse();
+    return path;
+  }
+
+  // Упрощение Дугласа–Пекера, но по участкам одного класса дороги,
+  // чтобы точки смены дороги (перекрёстки) сохранялись.
+  function simplifyRun(P, eps) {
+    const keep = new Uint8Array(P.length);
+    keep[0] = 1; keep[P.length - 1] = 1;
+    const stack = [[0, P.length - 1]];
+    while (stack.length) {
+      const [i0, i1] = stack.pop();
+      const a = P[i0], b = P[i1];
+      const vx = b.x - a.x, vz = b.z - a.z;
+      const l = Math.hypot(vx, vz) || 1;
+      let dmax = 0, idx = -1;
+      for (let i = i0 + 1; i < i1; i++) {
+        const d = Math.abs((P[i].x - a.x) * vz - (P[i].z - a.z) * vx) / l;
+        if (d > dmax) { dmax = d; idx = i; }
+      }
+      if (dmax > eps && idx > 0) {
+        keep[idx] = 1;
+        stack.push([i0, idx], [idx, i1]);
+      }
+    }
+    return P.filter((_, i) => keep[i]);
+  }
+
+  // Сглаживание «пилы» на плавных поворотах (2 прохода [0.25, 0.5, 0.25]),
+  // сохраняя концы участка и резкие перекрёстки (> 70°).
+  function smoothRun(P, passes = 2) {
+    if (P.length < 3) return P;
+    let cur = P.map(p => ({ x: p.x, z: p.z, cls: p.cls }));
+    for (let pass = 0; pass < passes; pass++) {
+      const next = cur.map(p => ({ x: p.x, z: p.z, cls: p.cls }));
+      for (let i = 1; i < cur.length - 1; i++) {
+        const a = cur[i - 1], b = cur[i], c = cur[i + 1];
+        const l1 = Math.hypot(b.x - a.x, b.z - a.z), l2 = Math.hypot(c.x - b.x, c.z - b.z);
+        if (l1 < 0.1 || l2 < 0.1) continue;
+        const cos = ((b.x - a.x) * (c.x - b.x) + (b.z - a.z) * (c.z - b.z)) / (l1 * l2);
+        // Резкий реальный поворот (> 70°) на длинных сегментах оставляем чётким
+        if (cos < 0.34 && l1 > 12 && l2 > 12) continue;
+        next[i].x = 0.25 * a.x + 0.5 * b.x + 0.25 * c.x;
+        next[i].z = 0.25 * a.z + 0.5 * b.z + 0.25 * c.z;
+      }
+      cur = next;
+    }
+    return cur;
+  }
+
+  function simplifyPts(list, eps) {
+    // Сначала сглаживаем всю линию целиком (убирает Z-ступеньки на стыках и перекрёстках)
+    const sm = list.length > 2 ? smoothRun(list, 3) : list;
+    const out = [];
+    let s = 0;
+    while (s < sm.length) {
+      let e = s;
+      while (e + 1 < sm.length && sm[e + 1].cls === sm[s].cls) e++;
+      const run = sm.slice(s, e + 1);
+      const simp = run.length > 2 ? simplifyRun(run, eps) : run;
+      for (const p of simp) out.push(p);
+      s = e + 1;
+    }
+    return out;
+  }
+
+  function nearestPlace(places, x, z, maxD = 450) {
+    if (!places) return '';
+    let best = '', bd = maxD;
+    for (const p of places) {
+      if (p.type !== 'Capital' && p.type !== 'City' && p.type !== 'Village') continue;
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < bd) { bd = d; best = p.name; }
+    }
+    return best;
+  }
+
+  function buildManeuvers(pts, places) {
+    if (pts.length < 2) return [];
+    const out = [];
+    let acc = 0, lastTown = '';
+    const bearing = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      acc += d;
+      if (acc < 60) continue;
+      // Считаем угол поворота на окне ~25 м до и после точки
+      let a = i - 1;
+      while (a > 0 && Math.hypot(pts[i].x - pts[a].x, pts[i].z - pts[a].z) < 25) a--;
+      let b = i + 1;
+      while (b < pts.length - 1 && Math.hypot(pts[b].x - pts[i].x, pts[b].z - pts[i].z) < 25) b++;
+      let ang = (bearing(pts[i], pts[b]) - bearing(pts[a], pts[i])) * 180 / Math.PI;
+      while (ang > 180) ang -= 360;
+      while (ang < -180) ang += 360;
+      if (Math.abs(ang) >= 42) {
+        const dir = ang > 0 ? (ang > 115 ? '↱' : '→') : (ang < -115 ? '↰' : '←');
+        const word = ang > 0 ? (ang > 115 ? 'Резко направо' : 'Поверните направо') : (ang < -115 ? 'Резко налево' : 'Поверните налево');
+        const cls = pts[b].cls;
+        const town = nearestPlace(places, pts[i].x, pts[i].z, 400);
+        const townTxt = town && town !== lastTown ? ` (${town})` : '';
+        if (town) lastTown = town;
+        out.push({ x: pts[i].x, z: pts[i].z, dir, dist: acc, text: `${word} на ${CLS_NAME[cls] || 'дорогу'}${townTxt}` });
+        acc = 0;
+      }
+    }
+    const end = pts[pts.length - 1];
+    const endTown = nearestPlace(places, end.x, end.z, 500);
+    out.push({ x: end.x, z: end.z, dir: '🏁', dist: acc, text: endTown ? `Прибытие (${endTown})` : 'Прибытие в точку назначения' });
+    return out;
+  }
+
+  function findRoute(key, waypoints, mode = 'car', places = null) {
+    const g = buildGraph(key);
+    if (!g || !waypoints || waypoints.length < 2) return null;
+    const simpEps = mode === 'foot' ? SIMPLIFY_FOOT : SIMPLIFY_CAR;
+    const pts = [];
+    for (let s = 0; s < waypoints.length - 1; s++) {
+      const A = waypoints[s], B = waypoints[s + 1];
+      const direct = Math.hypot(B.x - A.x, B.z - A.z);
+      const eAs = nearestEdges(g, A.x, A.z);
+      const eBs = nearestEdges(g, B.x, B.z);
+      let path = null;
+      let sameEdge = false;
+      if (eAs.length && eBs.length) {
+        const a0 = eAs[0], b0 = eBs[0];
+        sameEdge = (a0.u === b0.u && a0.v === b0.v) || (a0.u === b0.v && a0.v === b0.u);
+        if (sameEdge) path = [];
+        else path = edgeAstar(g, eAs, eBs, mode);
+      }
+      // В режиме «пешком», если дорога сильно длиннее прямой — идём напрямик
+      if (mode === 'foot' && path && path.length) {
+        let rDist = Math.hypot(g.n[path[0].u * 2] - A.x, g.n[path[0].u * 2 + 1] - A.z)
+          + Math.hypot(g.n[path[path.length - 1].u * 2] - B.x, g.n[path[path.length - 1].u * 2 + 1] - B.z);
+        for (let i = 1; i < path.length; i++) {
+          const p0 = path[i - 1].u, p1 = path[i].u;
+          rDist += Math.hypot(g.n[p1 * 2] - g.n[p0 * 2], g.n[p1 * 2 + 1] - g.n[p0 * 2 + 1]);
+        }
+        if (rDist > direct * 1.45) path = null;
+      }
+
+      // Кусок маршрута от A до B (в своей системе точек, затем упрощаем)
+      const leg = [{ x: A.x, z: A.z, cls: 0 }];
+      if (!path) {
+        leg.push({ x: B.x, z: B.z, cls: 0 });
+      } else if (sameEdge) {
+        leg.push({ x: B.x, z: B.z, cls: eAs[0].cls });
+      } else {
+        // Если первый/последний отрезок пути уходит назад мимо проекции точки А/Б на дорогу — начинаем с проекции
+        const a0 = eAs[0], b0 = eBs[0];
+        if (path.length >= 2 && (path[0].u === a0.u || path[0].u === a0.v)) {
+          const p0x = g.n[path[0].u * 2], p0z = g.n[path[0].u * 2 + 1];
+          const p1x = g.n[path[1].u * 2], p1z = g.n[path[1].u * 2 + 1];
+          if (Math.hypot(a0.px - p1x, a0.pz - p1z) < Math.hypot(p0x - p1x, p0z - p1z)) {
+            if (Math.hypot(a0.px - A.x, a0.pz - A.z) > 2) leg.push({ x: a0.px, z: a0.pz, cls: 0 });
+            path = path.slice(1);
+          }
+        }
+        for (let i = 0; i < path.length; i++) {
+          const ni = path[i].u;
+          leg.push({ x: g.n[ni * 2], z: g.n[ni * 2 + 1], cls: i === 0 && leg.length === 1 ? 0 : path[i].cls });
+        }
+        if (path.length >= 1) {
+          const last = path[path.length - 1].u;
+          if (Math.hypot(B.x - g.n[last * 2], B.z - g.n[last * 2 + 1]) > 2) {
+            if (Math.hypot(b0.px - B.x, b0.pz - B.z) > 2 && Math.hypot(b0.px - g.n[last * 2], b0.pz - g.n[last * 2 + 1]) < 40) {
+              leg.push({ x: b0.px, z: b0.pz, cls: b0.cls });
+            }
+            leg.push({ x: B.x, z: B.z, cls: 0 });
+          }
+        }
+      }
+      const simp = simplifyPts(leg, simpEps);
+      // первая точка леги совпадает с предыдущей (B предыдущего отрезка) — не дублируем
+      for (let i = pts.length ? 1 : 0; i < simp.length; i++) pts.push(simp[i]);
+    }
+
+    // Считаем дистанцию, время и группируем отрезки по классу для раскраски
+    let dist = 0, tCar = 0;
+    const segs = [];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      if (d < 0.1) continue;
+      dist += d;
+      tCar += d / (SPD_CAR[b.cls] || 5.0);
+      const last = segs[segs.length - 1];
+      if (last && last.cls === b.cls) last.pts.push([b.x, b.z]);
+      else segs.push({ cls: b.cls, pts: [[a.x, a.z], [b.x, b.z]] });
+    }
+    return {
+      pts, segs, dist,
+      eta: { car: tCar, run: dist / 5.5, walk: dist / 2.3 },
+      maneuvers: buildManeuvers(pts, places),
+      mode,
+    };
+  }
+
+  function fmtDist(m) { return m >= 1000 ? `${(m / 1000).toFixed(2)} км` : `${Math.round(m)} м`; }
+  function fmtTime(sec) {
+    const s = Math.max(1, Math.round(sec));
+    if (s < 60) return `${s} сек`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m} мин`;
+    return `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  }
+  function loadSaved(key) {
+    try { return JSON.parse(localStorage.getItem('dzmap.route.' + key) || 'null'); } catch { return null; }
+  }
+  function saveRoute(key, state) {
+    try {
+      if (!state || !state.pts || !state.pts.length) localStorage.removeItem('dzmap.route.' + key);
+      else localStorage.setItem('dzmap.route.' + key, JSON.stringify(state));
+    } catch {}
+  }
+
+  window.DZ_ROUTER = { findRoute, fmtDist, fmtTime, loadSaved, saveRoute, CLS_COLOR };
+})();

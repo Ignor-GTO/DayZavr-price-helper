@@ -1,0 +1,1578 @@
+{
+ "sakhal": [
+  {
+   "name": "Петропавловск-Сахалинский",
+   "aka": "Petropavlovsk-Sakhalskiy",
+   "type": "Capital",
+   "x": 4749,
+   "z": 10695,
+   "id": "sakhal_0"
+  },
+  {
+   "name": "Анива",
+   "aka": "Aniva",
+   "type": "City",
+   "x": 12895,
+   "z": 7273,
+   "id": "sakhal_1"
+  },
+  {
+   "name": "Бурукан",
+   "aka": "Burukan",
+   "type": "City",
+   "x": 2706,
+   "z": 6540,
+   "id": "sakhal_2"
+  },
+  {
+   "name": "Ногово",
+   "aka": "Nogovo",
+   "type": "City",
+   "x": 7814,
+   "z": 7949,
+   "id": "sakhal_3"
+  },
+  {
+   "name": "Рудногорск",
+   "aka": "Rudnogorsk",
+   "type": "City",
+   "x": 13587,
+   "z": 12152,
+   "id": "sakhal_4"
+  },
+  {
+   "name": "Североморск",
+   "aka": "Severomorsk",
+   "type": "City",
+   "x": 9544,
+   "z": 13656,
+   "id": "sakhal_5"
+  },
+  {
+   "name": "Байково",
+   "aka": "Baykovo",
+   "type": "Village",
+   "x": 14571,
+   "z": 9794,
+   "id": "sakhal_6"
+  },
+  {
+   "name": "Болотное",
+   "aka": "Bolotnoe",
+   "type": "Village",
+   "x": 5040,
+   "z": 8667,
+   "id": "sakhal_7"
+  },
+  {
+   "name": "Дудино",
+   "aka": "Dudino",
+   "type": "Village",
+   "x": 6233,
+   "z": 7245,
+   "id": "sakhal_8"
+  },
+  {
+   "name": "Эвай",
+   "aka": "Evay",
+   "type": "Village",
+   "x": 7954,
+   "z": 13512,
+   "id": "sakhal_9"
+  },
+  {
+   "name": "Лесогоровка",
+   "aka": "Lesogorovka",
+   "type": "Village",
+   "x": 10969,
+   "z": 9695,
+   "id": "sakhal_10"
+  },
+  {
+   "name": "Матросово",
+   "aka": "Matrosovo",
+   "type": "Village",
+   "x": 14233,
+   "z": 11586,
+   "id": "sakhal_11"
+  },
+  {
+   "name": "Орлово",
+   "aka": "Orlovo",
+   "type": "Village",
+   "x": 10373,
+   "z": 13348,
+   "id": "sakhal_12"
+  },
+  {
+   "name": "Подгорное",
+   "aka": "Podgornoe",
+   "type": "Village",
+   "x": 10985,
+   "z": 13209,
+   "id": "sakhal_13"
+  },
+  {
+   "name": "Рыбное",
+   "aka": "Rybnoe",
+   "type": "Village",
+   "x": 12471,
+   "z": 12667,
+   "id": "sakhal_14"
+  },
+  {
+   "name": "Сахалаг",
+   "aka": "Sakhalag",
+   "type": "Village",
+   "x": 12163,
+   "z": 9698,
+   "id": "sakhal_15"
+  },
+  {
+   "name": "Шантар",
+   "aka": "Shantar",
+   "type": "Village",
+   "x": 2278,
+   "z": 3413,
+   "id": "sakhal_16"
+  },
+  {
+   "name": "Шумное",
+   "aka": "Shumnoe",
+   "type": "Village",
+   "x": 14383,
+   "z": 8842,
+   "id": "sakhal_17"
+  },
+  {
+   "name": "Советское",
+   "aka": "Sovetskoe",
+   "type": "Village",
+   "x": 6413,
+   "z": 12783,
+   "id": "sakhal_18"
+  },
+  {
+   "name": "Туманово",
+   "aka": "Tumanovo",
+   "type": "Village",
+   "x": 8417,
+   "z": 13646,
+   "id": "sakhal_19"
+  },
+  {
+   "name": "Восток",
+   "aka": "Vostok",
+   "type": "Village",
+   "x": 13910,
+   "z": 8337,
+   "id": "sakhal_20"
+  },
+  {
+   "name": "Высокое",
+   "aka": "Vysokoe",
+   "type": "Village",
+   "x": 11186,
+   "z": 7966,
+   "id": "sakhal_21"
+  },
+  {
+   "name": "Ясноморск",
+   "aka": "Yasnomorsk",
+   "type": "Village",
+   "x": 6951,
+   "z": 13331,
+   "id": "sakhal_22"
+  },
+  {
+   "name": "Южное",
+   "aka": "Yuzhnoe",
+   "type": "Village",
+   "x": 10972,
+   "z": 6323,
+   "id": "sakhal_23"
+  },
+  {
+   "name": "Жупаново",
+   "aka": "Zhupanovo",
+   "type": "Village",
+   "x": 5741,
+   "z": 12516,
+   "id": "sakhal_24"
+  },
+  {
+   "name": "Аян",
+   "aka": "Ayan",
+   "type": "Local",
+   "x": 1243,
+   "z": 3022,
+   "id": "sakhal_25"
+  },
+  {
+   "name": "Черепаха",
+   "aka": "Cherepakha",
+   "type": "Local",
+   "x": 835,
+   "z": 11285,
+   "id": "sakhal_26"
+  },
+  {
+   "name": "Чёрный Мыс",
+   "aka": "Chernyy Mys",
+   "type": "Local",
+   "x": 5084,
+   "z": 3592,
+   "id": "sakhal_27"
+  },
+  {
+   "name": "Долиновка",
+   "aka": "Dolinovka",
+   "type": "Local",
+   "x": 9831,
+   "z": 9835,
+   "id": "sakhal_28"
+  },
+  {
+   "name": "Елизарово",
+   "aka": "Elizarovo",
+   "type": "Local",
+   "x": 13492,
+   "z": 5178,
+   "id": "sakhal_29"
+  },
+  {
+   "name": "Горячево",
+   "aka": "Goryachevo",
+   "type": "Local",
+   "x": 8774,
+   "z": 10059,
+   "id": "sakhal_30"
+  },
+  {
+   "name": "Итуруп",
+   "aka": "Iturup",
+   "type": "Local",
+   "x": 10371,
+   "z": 10700,
+   "id": "sakhal_31"
+  },
+  {
+   "name": "Кекра",
+   "aka": "Kekra",
+   "type": "Local",
+   "x": 7188,
+   "z": 4235,
+   "id": "sakhal_32"
+  },
+  {
+   "name": "Кетой",
+   "aka": "Ketoy",
+   "type": "Local",
+   "x": 5755,
+   "z": 2066,
+   "id": "sakhal_33"
+  },
+  {
+   "name": "Мрак",
+   "aka": "Mrak",
+   "type": "Local",
+   "x": 8443,
+   "z": 1328,
+   "id": "sakhal_34"
+  },
+  {
+   "name": "Неран",
+   "aka": "Neran",
+   "type": "Local",
+   "x": 2666,
+   "z": 9297,
+   "id": "sakhal_35"
+  },
+  {
+   "name": "Ракетная бухта",
+   "aka": "Raketnaya bukhta",
+   "type": "Marine",
+   "x": 4396,
+   "z": 7269,
+   "id": "sakhal_36"
+  },
+  {
+   "name": "Сахалинская ГеоЭС",
+   "aka": "Sakhalskaya GeoES",
+   "type": "Local",
+   "x": 8407,
+   "z": 10204,
+   "id": "sakhal_37"
+  },
+  {
+   "name": "Сломанный",
+   "aka": "Slomannyy",
+   "type": "Local",
+   "x": 6313,
+   "z": 6454,
+   "id": "sakhal_38"
+  },
+  {
+   "name": "Солиско",
+   "aka": "Solisko",
+   "type": "Local",
+   "x": 12653,
+   "z": 2121,
+   "id": "sakhal_39"
+  },
+  {
+   "name": "Спутник",
+   "aka": "Sputnik",
+   "type": "Local",
+   "x": 7786,
+   "z": 14802,
+   "id": "sakhal_40"
+  },
+  {
+   "name": "Таранай",
+   "aka": "Taranay",
+   "type": "Local",
+   "x": 9706,
+   "z": 6584,
+   "id": "sakhal_41"
+  },
+  {
+   "name": "Тихое",
+   "aka": "Tikhoe",
+   "type": "Local",
+   "x": 6260,
+   "z": 8669,
+   "id": "sakhal_42"
+  },
+  {
+   "name": "Точка",
+   "aka": "Tochka",
+   "type": "Local",
+   "x": 3755,
+   "z": 14402,
+   "id": "sakhal_43"
+  },
+  {
+   "name": "Тугур",
+   "aka": "Tugur",
+   "type": "Local",
+   "x": 1738,
+   "z": 6131,
+   "id": "sakhal_44"
+  },
+  {
+   "name": "Тунгар",
+   "aka": "Tungar",
+   "type": "Local",
+   "x": 12630,
+   "z": 14135,
+   "id": "sakhal_45"
+  },
+  {
+   "name": "Уруп",
+   "aka": "Urup",
+   "type": "Local",
+   "x": 1537,
+   "z": 891,
+   "id": "sakhal_46"
+  },
+  {
+   "name": "Ушки",
+   "aka": "Ushki",
+   "type": "Local",
+   "x": 10817,
+   "z": 14631,
+   "id": "sakhal_47"
+  },
+  {
+   "name": "Утичий",
+   "aka": "Utichiy",
+   "type": "Local",
+   "x": 8628,
+   "z": 5146,
+   "id": "sakhal_48"
+  },
+  {
+   "name": "Утёс",
+   "aka": "Utyos",
+   "type": "Local",
+   "x": 5453,
+   "z": 14535,
+   "id": "sakhal_49"
+  },
+  {
+   "name": "Ясная Поляна",
+   "aka": "Yasnaya Polyana",
+   "type": "Local",
+   "x": 8116,
+   "z": 9191,
+   "id": "sakhal_50"
+  },
+  {
+   "name": "Звёздный никель",
+   "aka": "Zvezdnyy nikel",
+   "type": "Local",
+   "x": 12033,
+   "z": 10323,
+   "id": "sakhal_51"
+  },
+  {
+   "name": "Ледяной гребень",
+   "aka": "Ledyanoy greben",
+   "type": "Hill",
+   "x": 10756,
+   "z": 8669,
+   "id": "sakhal_52"
+  },
+  {
+   "name": "Одинокий вулкан",
+   "aka": "Odinokiy vulkan",
+   "type": "Hill",
+   "x": 10029,
+   "z": 12087,
+   "id": "sakhal_53"
+  },
+  {
+   "name": "Острый",
+   "aka": "Ostryy",
+   "type": "Hill",
+   "x": 11546,
+   "z": 11669,
+   "id": "sakhal_54"
+  },
+  {
+   "name": "Пик Волчий",
+   "aka": "Pik Volchiy",
+   "type": "Hill",
+   "x": 8196,
+   "z": 11668,
+   "id": "sakhal_55"
+  },
+  {
+   "name": "Пик Восточный",
+   "aka": "Pik Vostochnyy",
+   "type": "Hill",
+   "x": 12835,
+   "z": 9418,
+   "id": "sakhal_56"
+  },
+  {
+   "name": "Сторож",
+   "aka": "Storozh",
+   "type": "Hill",
+   "x": 8776,
+   "z": 12791,
+   "id": "sakhal_57"
+  },
+  {
+   "name": "Тройка",
+   "aka": "Troyka",
+   "type": "Hill",
+   "x": 9016,
+   "z": 9268,
+   "id": "sakhal_58"
+  },
+  {
+   "name": "Тупой",
+   "aka": "Tupoy",
+   "type": "Hill",
+   "x": 11898,
+   "z": 11267,
+   "id": "sakhal_59"
+  }
+ ],
+ "nasdara": [
+  {
+   "name": "Bam-e Sabz",
+   "type": "City",
+   "x": 8740.0,
+   "z": 8572.0,
+   "id": "nasdara_0"
+  },
+  {
+   "name": "Bustanshahr",
+   "type": "City",
+   "x": 7360.0,
+   "z": 5642.0,
+   "id": "nasdara_1"
+  },
+  {
+   "name": "Dar-e Ardis",
+   "type": "City",
+   "x": 3436.0,
+   "z": 4933.0,
+   "id": "nasdara_2"
+  },
+  {
+   "name": "Dashtabad",
+   "type": "City",
+   "x": 10655.0,
+   "z": 10792.0,
+   "id": "nasdara_3"
+  },
+  {
+   "name": "Gandomabad",
+   "type": "City",
+   "x": 7871.0,
+   "z": 12478.0,
+   "id": "nasdara_4"
+  },
+  {
+   "name": "Gard Abad",
+   "type": "City",
+   "x": 11084.0,
+   "z": 7628.0,
+   "id": "nasdara_5"
+  },
+  {
+   "name": "Jui Bar District",
+   "type": "City",
+   "x": 9190.0,
+   "z": 4712.0,
+   "id": "nasdara_6"
+  },
+  {
+   "name": "Kamar Zir",
+   "type": "City",
+   "x": 9432.0,
+   "z": 11924.0,
+   "id": "nasdara_7"
+  },
+  {
+   "name": "Karkhana District",
+   "type": "City",
+   "x": 9150.0,
+   "z": 4219.0,
+   "id": "nasdara_8"
+  },
+  {
+   "name": "Khorramabad",
+   "type": "City",
+   "x": 4634.0,
+   "z": 10834.0,
+   "id": "nasdara_9"
+  },
+  {
+   "name": "Kucha Dar",
+   "type": "City",
+   "x": 4512.0,
+   "z": 10148.0,
+   "id": "nasdara_10"
+  },
+  {
+   "name": "Nasdara",
+   "type": "Capital",
+   "x": 9632.0,
+   "z": 4075.0,
+   "id": "nasdara_11"
+  },
+  {
+   "name": "No Abad",
+   "type": "City",
+   "x": 7021.0,
+   "z": 5019.0,
+   "id": "nasdara_12"
+  },
+  {
+   "name": "OKB-754",
+   "type": "City",
+   "x": 6908.0,
+   "z": 10058.0,
+   "id": "nasdara_13"
+  },
+  {
+   "name": "Pesh Kuh",
+   "type": "City",
+   "x": 3714.0,
+   "z": 10926.0,
+   "id": "nasdara_14"
+  },
+  {
+   "name": "Registan District",
+   "type": "City",
+   "x": 10683.0,
+   "z": 4679.0,
+   "id": "nasdara_15"
+  },
+  {
+   "name": "Sabzabad",
+   "type": "City",
+   "x": 6854.0,
+   "z": 7404.0,
+   "id": "nasdara_16"
+  },
+  {
+   "name": "Shah Yailaq",
+   "type": "City",
+   "x": 10334.0,
+   "z": 8226.0,
+   "id": "nasdara_17"
+  },
+  {
+   "name": "Terminal Nas",
+   "type": "City",
+   "x": 10921.0,
+   "z": 3810.0,
+   "id": "nasdara_18"
+  },
+  {
+   "name": "Ziarat District",
+   "type": "City",
+   "x": 10133.0,
+   "z": 4163.0,
+   "id": "nasdara_19"
+  },
+  {
+   "name": "Ak Hisar",
+   "type": "Local",
+   "x": 8796.0,
+   "z": 9935.0,
+   "id": "nasdara_20"
+  },
+  {
+   "name": "Anar Juy",
+   "type": "Village",
+   "x": 5540.0,
+   "z": 9079.0,
+   "id": "nasdara_21"
+  },
+  {
+   "name": "Ardis Vostok wreck",
+   "type": "Local",
+   "x": 13113.0,
+   "z": 2749.0,
+   "id": "nasdara_22"
+  },
+  {
+   "name": "Bad Asyab",
+   "type": "Village",
+   "x": 8575.0,
+   "z": 11397.0,
+   "id": "nasdara_23"
+  },
+  {
+   "name": "Bad Asyab wind array",
+   "type": "Local",
+   "x": 8717.0,
+   "z": 10856.0,
+   "id": "nasdara_24"
+  },
+  {
+   "name": "Bagh-e Dara",
+   "type": "Village",
+   "x": 9450.0,
+   "z": 3243.0,
+   "id": "nasdara_25"
+  },
+  {
+   "name": "Bagh-e Mir",
+   "type": "Village",
+   "x": 4730.0,
+   "z": 5598.0,
+   "id": "nasdara_26"
+  },
+  {
+   "name": "Bait al-Aman",
+   "type": "Local",
+   "x": 8587.0,
+   "z": 4783.0,
+   "id": "nasdara_27"
+  },
+  {
+   "name": "Bala Hissar",
+   "type": "Local",
+   "x": 4760.0,
+   "z": 12014.0,
+   "id": "nasdara_28"
+  },
+  {
+   "name": "Bala Kalay",
+   "type": "Village",
+   "x": 4476.0,
+   "z": 7606.0,
+   "id": "nasdara_29"
+  },
+  {
+   "name": "Bar Kalay",
+   "type": "Village",
+   "x": 7331.0,
+   "z": 13118.0,
+   "id": "nasdara_30"
+  },
+  {
+   "name": "Baza Zenit",
+   "type": "Local",
+   "x": 6313.0,
+   "z": 9967.0,
+   "id": "nasdara_31"
+  },
+  {
+   "name": "Bazar-e Kohna",
+   "type": "Village",
+   "x": 7972.0,
+   "z": 8008.0,
+   "id": "nasdara_32"
+  },
+  {
+   "name": "COP Condor",
+   "type": "Local",
+   "x": 7746.0,
+   "z": 11848.0,
+   "id": "nasdara_33"
+  },
+  {
+   "name": "COP Kestrel",
+   "type": "Local",
+   "x": 4278.0,
+   "z": 12982.0,
+   "id": "nasdara_34"
+  },
+  {
+   "name": "COP Neptune",
+   "type": "Local",
+   "x": 12832.0,
+   "z": 6666.0,
+   "id": "nasdara_35"
+  },
+  {
+   "name": "COP Razorback",
+   "type": "Local",
+   "x": 4727.0,
+   "z": 7372.0,
+   "id": "nasdara_36"
+  },
+  {
+   "name": "Chahar Tut",
+   "type": "Village",
+   "x": 8078.0,
+   "z": 8770.0,
+   "id": "nasdara_37"
+  },
+  {
+   "name": "Chashme No",
+   "type": "Local",
+   "x": 6903.0,
+   "z": 3700.0,
+   "id": "nasdara_38"
+  },
+  {
+   "name": "Chashme Sabz",
+   "type": "Village",
+   "x": 6650.0,
+   "z": 12779.0,
+   "id": "nasdara_39"
+  },
+  {
+   "name": "Chuuya Kalay",
+   "type": "Local",
+   "x": 9527.0,
+   "z": 9784.0,
+   "id": "nasdara_40"
+  },
+  {
+   "name": "Dahana",
+   "type": "Village",
+   "x": 10214.0,
+   "z": 11802.0,
+   "id": "nasdara_41"
+  },
+  {
+   "name": "Dahaneh-e Kavir",
+   "type": "Village",
+   "x": 11250.0,
+   "z": 2513.0,
+   "id": "nasdara_42"
+  },
+  {
+   "name": "Damaged oil fields",
+   "type": "Local",
+   "x": 11895.0,
+   "z": 5834.0,
+   "id": "nasdara_43"
+  },
+  {
+   "name": "Dara-e Nur",
+   "type": "Village",
+   "x": 10916.0,
+   "z": 13916.0,
+   "id": "nasdara_44"
+  },
+  {
+   "name": "Darvazeh-e Gharb",
+   "type": "Village",
+   "x": 4914.0,
+   "z": 13586.0,
+   "id": "nasdara_45"
+  },
+  {
+   "name": "Dashtabad Airbase",
+   "type": "Village",
+   "x": 11974.0,
+   "z": 10681.0,
+   "id": "nasdara_46"
+  },
+  {
+   "name": "Deep-Dasht 12 well",
+   "type": "Local",
+   "x": 11670.0,
+   "z": 7353.0,
+   "id": "nasdara_47"
+  },
+  {
+   "name": "Deh-e Ramiro",
+   "type": "Local",
+   "x": 8668.0,
+   "z": 3750.0,
+   "id": "nasdara_48"
+  },
+  {
+   "name": "Dehqankalay",
+   "type": "Village",
+   "x": 9969.0,
+   "z": 10524.0,
+   "id": "nasdara_49"
+  },
+  {
+   "name": "Didban Ghar",
+   "type": "Local",
+   "x": 3140.0,
+   "z": 5494.0,
+   "id": "nasdara_50"
+  },
+  {
+   "name": "Didban Tapa",
+   "type": "Local",
+   "x": 8324.0,
+   "z": 7817.0,
+   "id": "nasdara_51"
+  },
+  {
+   "name": "Dost Kalay",
+   "type": "Village",
+   "x": 6698.0,
+   "z": 11375.0,
+   "id": "nasdara_52"
+  },
+  {
+   "name": "Dukan Kalay",
+   "type": "Local",
+   "x": 10150.0,
+   "z": 9263.0,
+   "id": "nasdara_53"
+  },
+  {
+   "name": "FOB Atlas",
+   "type": "Local",
+   "x": 8367.0,
+   "z": 5729.0,
+   "id": "nasdara_54"
+  },
+  {
+   "name": "Fateh Manzil",
+   "type": "Local",
+   "x": 7373.0,
+   "z": 7450.0,
+   "id": "nasdara_55"
+  },
+  {
+   "name": "Fostkova Mehran Tunnel",
+   "type": "Local",
+   "x": 5425.0,
+   "z": 5606.0,
+   "id": "nasdara_56"
+  },
+  {
+   "name": "Ghar-e Siyah",
+   "type": "Local",
+   "x": 3716.0,
+   "z": 7125.0,
+   "id": "nasdara_57"
+  },
+  {
+   "name": "Gharibabad",
+   "type": "Local",
+   "x": 12194.0,
+   "z": 2160.0,
+   "id": "nasdara_58"
+  },
+  {
+   "name": "Gul Dara",
+   "type": "Village",
+   "x": 7030.0,
+   "z": 4404.0,
+   "id": "nasdara_59"
+  },
+  {
+   "name": "Gul Zar",
+   "type": "Village",
+   "x": 5061.0,
+   "z": 6495.0,
+   "id": "nasdara_60"
+  },
+  {
+   "name": "HELIOS SOLAR I",
+   "type": "Local",
+   "x": 9551.0,
+   "z": 7243.0,
+   "id": "nasdara_61"
+  },
+  {
+   "name": "HELIOS SOLAR II",
+   "type": "Local",
+   "x": 10624.0,
+   "z": 7440.0,
+   "id": "nasdara_62"
+  },
+  {
+   "name": "HELIOS SOLAR III",
+   "type": "Local",
+   "x": 10828.0,
+   "z": 7316.0,
+   "id": "nasdara_63"
+  },
+  {
+   "name": "HELIOS SOLAR IV",
+   "type": "Local",
+   "x": 11331.0,
+   "z": 4188.0,
+   "id": "nasdara_64"
+  },
+  {
+   "name": "Hamoon-e Sarman",
+   "type": "Marine",
+   "x": 14377.0,
+   "z": 1957.0,
+   "id": "nasdara_65"
+  },
+  {
+   "name": "Jakhzar",
+   "type": "Local",
+   "x": 14049.0,
+   "z": 13397.0,
+   "id": "nasdara_66"
+  },
+  {
+   "name": "Kariz-e Marz",
+   "type": "Village",
+   "x": 10795.0,
+   "z": 8576.0,
+   "id": "nasdara_67"
+  },
+  {
+   "name": "Karizak",
+   "type": "Village",
+   "x": 3531.0,
+   "z": 12815.0,
+   "id": "nasdara_68"
+  },
+  {
+   "name": "Kati Golzar",
+   "type": "Village",
+   "x": 6212.0,
+   "z": 11817.0,
+   "id": "nasdara_69"
+  },
+  {
+   "name": "Khwakay",
+   "type": "Local",
+   "x": 5168.0,
+   "z": 7408.0,
+   "id": "nasdara_70"
+  },
+  {
+   "name": "Kotal-e Khushk",
+   "type": "Local",
+   "x": 4414.0,
+   "z": 14461.0,
+   "id": "nasdara_71"
+  },
+  {
+   "name": "Kuh-e Shamal",
+   "type": "Hill",
+   "x": 8720.0,
+   "z": 15160.0,
+   "id": "nasdara_72"
+  },
+  {
+   "name": "Loy Tapa",
+   "type": "Hill",
+   "x": 7016.0,
+   "z": 11796.0,
+   "id": "nasdara_73"
+  },
+  {
+   "name": "M12 Bagh-e Mir",
+   "type": "Local",
+   "x": 5192.0,
+   "z": 5422.0,
+   "id": "nasdara_74"
+  },
+  {
+   "name": "M12 Nasdara-East",
+   "type": "Local",
+   "x": 10829.0,
+   "z": 3215.0,
+   "id": "nasdara_75"
+  },
+  {
+   "name": "M12 Nasdara-West",
+   "type": "Local",
+   "x": 9149.0,
+   "z": 4111.0,
+   "id": "nasdara_76"
+  },
+  {
+   "name": "M12 No Abad",
+   "type": "Local",
+   "x": 6903.0,
+   "z": 5068.0,
+   "id": "nasdara_77"
+  },
+  {
+   "name": "Ma'bar Ardistan",
+   "type": "Local",
+   "x": 3307.0,
+   "z": 4541.0,
+   "id": "nasdara_78"
+  },
+  {
+   "name": "Mal Kalay",
+   "type": "Village",
+   "x": 9596.0,
+   "z": 8867.0,
+   "id": "nasdara_79"
+  },
+  {
+   "name": "Manda Marz",
+   "type": "Village",
+   "x": 5368.0,
+   "z": 10615.0,
+   "id": "nasdara_80"
+  },
+  {
+   "name": "Marek Barq hydroelectric plant",
+   "type": "Local",
+   "x": 3663.0,
+   "z": 14219.0,
+   "id": "nasdara_81"
+  },
+  {
+   "name": "Marz-e Lut",
+   "type": "Village",
+   "x": 13780.0,
+   "z": 12761.0,
+   "id": "nasdara_82"
+  },
+  {
+   "name": "Mel Benazir",
+   "type": "Local",
+   "x": 6338.0,
+   "z": 12705.0,
+   "id": "nasdara_83"
+  },
+  {
+   "name": "Mian Dara",
+   "type": "Village",
+   "x": 8870.0,
+   "z": 12492.0,
+   "id": "nasdara_84"
+  },
+  {
+   "name": "Mian Deh",
+   "type": "Village",
+   "x": 7326.0,
+   "z": 4161.0,
+   "id": "nasdara_85"
+  },
+  {
+   "name": "Mik Dakharti",
+   "type": "Local",
+   "x": 7444.0,
+   "z": 8935.0,
+   "id": "nasdara_86"
+  },
+  {
+   "name": "NII-Mirnyy",
+   "type": "Local",
+   "x": 6127.0,
+   "z": 9268.0,
+   "id": "nasdara_87"
+  },
+  {
+   "name": "Nasdar-01 well",
+   "type": "Local",
+   "x": 10041.0,
+   "z": 7260.0,
+   "id": "nasdara_88"
+  },
+  {
+   "name": "Nasdar-Beton factory",
+   "type": "Village",
+   "x": 8941.0,
+   "z": 3969.0,
+   "id": "nasdara_89"
+  },
+  {
+   "name": "Nasdar-Beton factory",
+   "type": "Village",
+   "x": 9706.0,
+   "z": 6563.0,
+   "id": "nasdara_90"
+  },
+  {
+   "name": "Nasdar-Beton quarry",
+   "type": "Local",
+   "x": 6425.0,
+   "z": 7834.0,
+   "id": "nasdara_91"
+  },
+  {
+   "name": "Nazar Gah",
+   "type": "Local",
+   "x": 4786.0,
+   "z": 5370.0,
+   "id": "nasdara_92"
+  },
+  {
+   "name": "Nejcheh",
+   "type": "Local",
+   "x": 7073.0,
+   "z": 8150.0,
+   "id": "nasdara_93"
+  },
+  {
+   "name": "Panj Asyab",
+   "type": "Village",
+   "x": 5830.0,
+   "z": 13559.0,
+   "id": "nasdara_94"
+  },
+  {
+   "name": "Pay-e Kuh",
+   "type": "Village",
+   "x": 6312.0,
+   "z": 5732.0,
+   "id": "nasdara_95"
+  },
+  {
+   "name": "Payan Kalay",
+   "type": "Village",
+   "x": 9328.0,
+   "z": 7527.0,
+   "id": "nasdara_96"
+  },
+  {
+   "name": "Pesh Dasht",
+   "type": "Village",
+   "x": 11350.0,
+   "z": 9476.0,
+   "id": "nasdara_97"
+  },
+  {
+   "name": "Pir Kalay",
+   "type": "Village",
+   "x": 7669.0,
+   "z": 8669.0,
+   "id": "nasdara_98"
+  },
+  {
+   "name": "Proval-754",
+   "type": "Local",
+   "x": 7120.0,
+   "z": 10153.0,
+   "id": "nasdara_99"
+  },
+  {
+   "name": "Qala-e Kuhna",
+   "type": "Village",
+   "x": 4491.0,
+   "z": 12228.0,
+   "id": "nasdara_100"
+  },
+  {
+   "name": "Qalat-e Bala",
+   "type": "Local",
+   "x": 5460.0,
+   "z": 6112.0,
+   "id": "nasdara_101"
+  },
+  {
+   "name": "Qalat-e Lut",
+   "type": "Local",
+   "x": 14849.0,
+   "z": 7812.0,
+   "id": "nasdara_102"
+  },
+  {
+   "name": "Rig-e Siyah Terminal",
+   "type": "Local",
+   "x": 9917.0,
+   "z": 6083.0,
+   "id": "nasdara_103"
+  },
+  {
+   "name": "Sabz Juy",
+   "type": "Local",
+   "x": 9732.0,
+   "z": 11230.0,
+   "id": "nasdara_104"
+  },
+  {
+   "name": "Sabz Pashan",
+   "type": "Village",
+   "x": 4571.0,
+   "z": 11724.0,
+   "id": "nasdara_105"
+  },
+  {
+   "name": "Sabz Tapa",
+   "type": "Hill",
+   "x": 8300.0,
+   "z": 6703.0,
+   "id": "nasdara_106"
+  },
+  {
+   "name": "Sadd-e Marek",
+   "type": "Marine",
+   "x": 2913.0,
+   "z": 14768.0,
+   "id": "nasdara_107"
+  },
+  {
+   "name": "Salar Abad",
+   "type": "Village",
+   "x": 7923.0,
+   "z": 9611.0,
+   "id": "nasdara_108"
+  },
+  {
+   "name": "Sar-e Band",
+   "type": "Hill",
+   "x": 903.0,
+   "z": 597.0,
+   "id": "nasdara_109"
+  },
+  {
+   "name": "Sar-e Deh",
+   "type": "Village",
+   "x": 3005.0,
+   "z": 6277.0,
+   "id": "nasdara_110"
+  },
+  {
+   "name": "Sard Sarhad",
+   "type": "Local",
+   "x": 2983.0,
+   "z": 15752.0,
+   "id": "nasdara_111"
+  },
+  {
+   "name": "Sarkay",
+   "type": "Local",
+   "x": 2879.0,
+   "z": 5972.0,
+   "id": "nasdara_112"
+  },
+  {
+   "name": "Sarman-Naft filtration plant",
+   "type": "Local",
+   "x": 9084.0,
+   "z": 4480.0,
+   "id": "nasdara_113"
+  },
+  {
+   "name": "Sarman-Naft refinery",
+   "type": "Village",
+   "x": 10767.0,
+   "z": 5927.0,
+   "id": "nasdara_114"
+  },
+  {
+   "name": "Se Khah",
+   "type": "Hill",
+   "x": 5440.0,
+   "z": 2047.0,
+   "id": "nasdara_115"
+  },
+  {
+   "name": "Se Rah",
+   "type": "Local",
+   "x": 6270.0,
+   "z": 8199.0,
+   "id": "nasdara_116"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 4362.0,
+   "z": 13614.0,
+   "id": "nasdara_117"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 5608.0,
+   "z": 13435.0,
+   "id": "nasdara_118"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 6387.0,
+   "z": 13123.0,
+   "id": "nasdara_119"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 8908.0,
+   "z": 12350.0,
+   "id": "nasdara_120"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 9348.0,
+   "z": 7223.0,
+   "id": "nasdara_121"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 9777.0,
+   "z": 5925.0,
+   "id": "nasdara_122"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 10196.0,
+   "z": 7611.0,
+   "id": "nasdara_123"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 10235.0,
+   "z": 11550.0,
+   "id": "nasdara_124"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 10327.0,
+   "z": 4838.0,
+   "id": "nasdara_125"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 10370.0,
+   "z": 8830.0,
+   "id": "nasdara_126"
+  },
+  {
+   "name": "Sefid Darya",
+   "type": "Marine",
+   "x": 10626.0,
+   "z": 10127.0,
+   "id": "nasdara_127"
+  },
+  {
+   "name": "Sefid-Darya",
+   "type": "Marine",
+   "x": 7571.0,
+   "z": 12343.0,
+   "id": "nasdara_128"
+  },
+  {
+   "name": "Shana Kuh",
+   "type": "Hill",
+   "x": 5440.0,
+   "z": 2049.0,
+   "id": "nasdara_129"
+  },
+  {
+   "name": "Shinkalay",
+   "type": "Village",
+   "x": 8386.0,
+   "z": 10160.0,
+   "id": "nasdara_130"
+  },
+  {
+   "name": "Shinkay Wadi",
+   "type": "Village",
+   "x": 7040.0,
+   "z": 12021.0,
+   "id": "nasdara_131"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 1400.0,
+   "z": 4479.0,
+   "id": "nasdara_132"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 2956.0,
+   "z": 4787.0,
+   "id": "nasdara_133"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 4527.0,
+   "z": 5262.0,
+   "id": "nasdara_134"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 5526.0,
+   "z": 6456.0,
+   "id": "nasdara_135"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 6177.0,
+   "z": 6011.0,
+   "id": "nasdara_136"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 7138.0,
+   "z": 5429.0,
+   "id": "nasdara_137"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 7863.0,
+   "z": 4883.0,
+   "id": "nasdara_138"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 8860.0,
+   "z": 5200.0,
+   "id": "nasdara_139"
+  },
+  {
+   "name": "Siyah Darya",
+   "type": "Marine",
+   "x": 9567.0,
+   "z": 4748.0,
+   "id": "nasdara_140"
+  },
+  {
+   "name": "Spets-Stvol 754",
+   "type": "Local",
+   "x": 6616.0,
+   "z": 10351.0,
+   "id": "nasdara_141"
+  },
+  {
+   "name": "Spinkay Tapa",
+   "type": "Hill",
+   "x": 5512.0,
+   "z": 9664.0,
+   "id": "nasdara_142"
+  },
+  {
+   "name": "Suvin Shahr",
+   "type": "Village",
+   "x": 5759.0,
+   "z": 12586.0,
+   "id": "nasdara_143"
+  },
+  {
+   "name": "Tak Tapa",
+   "type": "Hill",
+   "x": 9282.0,
+   "z": 10168.0,
+   "id": "nasdara_144"
+  },
+  {
+   "name": "Tor Dara",
+   "type": "Village",
+   "x": 4165.0,
+   "z": 9324.0,
+   "id": "nasdara_145"
+  },
+  {
+   "name": "Tut Dara",
+   "type": "Village",
+   "x": 5484.0,
+   "z": 8066.0,
+   "id": "nasdara_146"
+  },
+  {
+   "name": "Tut Mian",
+   "type": "Village",
+   "x": 7915.0,
+   "z": 6771.0,
+   "id": "nasdara_147"
+  },
+  {
+   "name": "Varzaneh",
+   "type": "Village",
+   "x": 13397.0,
+   "z": 12116.0,
+   "id": "nasdara_148"
+  },
+  {
+   "name": "Wacha Wadi",
+   "type": "Local",
+   "x": 12399.0,
+   "z": 12680.0,
+   "id": "nasdara_149"
+  },
+  {
+   "name": "Wachakalay",
+   "type": "Local",
+   "x": 11219.0,
+   "z": 11754.0,
+   "id": "nasdara_150"
+  },
+  {
+   "name": "Yak Chinar",
+   "type": "Village",
+   "x": 5825.0,
+   "z": 9690.0,
+   "id": "nasdara_151"
+  },
+  {
+   "name": "Zanu Ghar",
+   "type": "Hill",
+   "x": 1296.0,
+   "z": 7096.0,
+   "id": "nasdara_152"
+  },
+  {
+   "name": "Zir Dara",
+   "type": "Local",
+   "x": 10154.0,
+   "z": 12728.0,
+   "id": "nasdara_153"
+  },
+  {
+   "name": "Zulfiqar missile base",
+   "type": "Village",
+   "x": 2696.0,
+   "z": 9693.0,
+   "id": "nasdara_154"
+  },
+  {
+   "name": "Zun Dara",
+   "type": "Local",
+   "x": 4824.0,
+   "z": 4714.0,
+   "id": "nasdara_155"
+  }
+ ]
+}

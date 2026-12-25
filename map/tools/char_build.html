@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Сборка персонажа</title>
+<script type="importmap">
+{ "imports": { "three": "/app/vendor/three/three.module.min.js" } }
+</script>
+</head>
+<body>
+<script>
+  const post = m => fetch('/char/log', { method: 'POST', body: String(m) });
+  window.addEventListener('error', e => post('ОШИБКА: ' + (e.message || e.type) + ' ' + (e.filename || (e.target && e.target.src) || '')), true);
+  window.addEventListener('unhandledrejection', e => post('ОШИБКА: ' + (e.reason && (e.reason.stack || e.reason))));
+  post('страница открыта');
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from '/app/vendor/three/addons/loaders/FBXLoader.js';
+import { GLTFExporter } from '/app/vendor/three/addons/exporters/GLTFExporter.js';
+
+const log = m => fetch('/char/log', { method: 'POST', body: String(m) });
+
+function describe(name, obj) {
+  let meshes = 0, verts = 0, bones = 0;
+  const maps = new Set();
+  obj.traverse(o => {
+    if (o.isBone) bones++;
+    if (o.isMesh) {
+      meshes++;
+      verts += o.geometry.attributes.position.count;
+      for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'specularMap', 'emissiveMap']) if (m[k]) maps.add(m[k]);
+    }
+  });
+  const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3());
+  const clips = obj.animations.map(c => `${c.name} ${c.duration.toFixed(2)} с, дорожек ${c.tracks.length}`);
+  return `${name}: мешей ${meshes}, вершин ${verts}, костей ${bones}, текстур ${maps.size}, размер ${size.x.toFixed(1)}×${size.y.toFixed(1)}×${size.z.toFixed(1)}, клипы: ${clips.join('; ')}`;
+}
+
+// Поворот вокруг вертикали из кватерниона (рад)
+function yawOf(q) {
+  const v = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+  return Math.atan2(v.x, v.z);
+}
+
+// Персонаж остаётся на месте: горизонтальное смещение корня убирается, накопленный поворот (у ходьбы
+// с поворотом) снимается равномерно по времени — покачивание бёдер остаётся.
+function inPlace(clip, straighten) {
+  const pos = clip.tracks.find(t => /Hips\.position$/.test(t.name));
+  if (pos) {
+    const v = pos.values, x0 = v[0], z0 = v[2];
+    for (let i = 0; i < v.length; i += 3) { v[i] = x0; v[i + 2] = z0; }
+  }
+  if (!straighten) return 0;
+  const rot = clip.tracks.find(t => /Hips\.quaternion$/.test(t.name));
+  if (!rot) return 0;
+  const v = rot.values, n = v.length / 4, q = new THREE.Quaternion();
+  const yaws = [];
+  let prev = 0, acc = 0;
+  for (let i = 0; i < n; i++) {
+    q.fromArray(v, i * 4);
+    let y = yawOf(q);
+    if (i) { let d = y - prev; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; acc += d; }
+    prev = y;
+    yaws.push(acc);
+  }
+  const drift = yaws[n - 1], T = rot.times[n - 1] || 1, fix = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < n; i++) {
+    fix.setFromAxisAngle(up, -drift * (rot.times[i] / T));
+    q.fromArray(v, i * 4).premultiply(fix).toArray(v, i * 4);
+  }
+  return drift;
+}
+
+async function texturesReady(obj) {
+  const imgs = [];
+  obj.traverse(o => {
+    if (!o.isMesh) return;
+    for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'specularMap', 'emissiveMap'])
+      if (m[k]) imgs.push(m[k]);
+  });
+  const t0 = performance.now();
+  while (performance.now() - t0 < 60000) {
+    if (imgs.every(t => t.image && (t.image.width || t.image.naturalWidth))) return imgs.length;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  return imgs.filter(t => t.image && t.image.width).length;
+}
+
+try {
+  await log('модули загружены, читаю FBX');
+  const loader = new FBXLoader();
+  const run = await loader.loadAsync('/src/run.fbx');
+  await log(describe('бег', run));
+  const walk = await loader.loadAsync('/src/walk.fbx');
+  await log(describe('ходьба', walk));
+  const idle = await loader.loadAsync('/src/idle.fbx');
+  await log(describe('стойка', idle));
+  const jump = await loader.loadAsync('/src/jump.fbx');
+  await log(describe('прыжок', jump));
+  const runClip = run.animations[0].clone(), walkClip = walk.animations[0].clone();
+  const idleClip = idle.animations[0].clone(), jumpClip = jump.animations[0].clone();
+  runClip.name = 'run'; walkClip.name = 'walk'; idleClip.name = 'idle'; jumpClip.name = 'jump';
+  inPlace(runClip, false);
+  const drift = inPlace(walkClip, true);
+  inPlace(idleClip, false);
+  inPlace(jumpClip, false);
+  await log(`поворот ходьбы снят: ${(drift * 180 / Math.PI).toFixed(1)}°`);
+  const tex = await texturesReady(run);
+  await log(`текстур загружено: ${tex}`);
+  run.animations = [];
+  const box = new THREE.Box3().setFromObject(run);
+  const k = 1.8 / Math.max(0.01, box.max.y - box.min.y);
+  run.scale.multiplyScalar(k);
+  run.name = 'character';
+  const glb = await new GLTFExporter().parseAsync(run, { binary: true, animations: [idleClip, walkClip, runClip, jumpClip], maxTextureSize: 1024 });
+  await log(`GLB: ${(glb.byteLength / 1e6).toFixed(1)} МБ, масштаб ${k.toFixed(4)}`);
+  await fetch('/char/glb', { method: 'POST', body: glb });
+} catch (e) {
+  await log('ОШИБКА: ' + (e.stack || e));
+}
+</script>
+</body>
+</html>

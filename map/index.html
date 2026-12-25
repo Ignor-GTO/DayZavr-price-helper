@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Карта DayZ — офлайн</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="app/style.css?v=9">
+</head>
+<body>
+<div id="top-tabs">
+  <div class="tb-brand pywebview-drag-region"><span class="tb-ico">₽</span>DAYZAVR</div>
+  <button class="tt on" data-view="map">🗺 Карта</button>
+  <button class="tt" data-view="prices">💰 Цены товаров</button>
+  <button class="tt" data-view="settings">⚙ Настройки</button>
+  <div class="tb-drag pywebview-drag-region"></div>
+  <div class="tb-win">
+    <button id="win-min" title="Свернуть">—</button>
+    <button id="win-max" title="Развернуть">□</button>
+    <button id="win-close" class="cls" title="Закрыть">✕</button>
+  </div>
+</div>
+<div id="settings-view" hidden>
+  <div class="sv-card">
+    <h2>👥 Друзья на карте (обмен координатами)</h2>
+    <p class="sv-hint">Показывает тебя и друзей на карте через общую Google-таблицу (вкладка <code>CORD</code>). Пока обмен включён, свои метки уходят во вкладку <code>Метки</code>, а метки друзей появляются на 2D- и 3D-карте. Для отправки своей точки должен быть включён <b>📡 Live GPS</b>.</p>
+
+    <label class="sv-lbl" for="peer-name">Твой ник на карте</label>
+    <input id="peer-name" placeholder="Например: Stalker" maxlength="20" autocomplete="off">
+    <div class="sv-sub">Под этим именем тебя увидят друзья. Сохраняется автоматически.</div>
+
+    <label class="sv-lbl" for="peer-url">Ссылка Apps Script (Google-таблица)</label>
+    <input id="peer-url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+    <div class="sv-sub">По умолчанию уже указана общая таблица. При желании можно вставить свою ссылку веб-приложения.</div>
+
+    <div class="sv-actions">
+      <button id="peer-sync">Включить обмен</button>
+      <span id="peer-status" class="sv-status"></span>
+    </div>
+  </div>
+
+  <div class="sv-card">
+    <h2>⌨ Горячие клавиши карты</h2>
+    <p class="sv-hint">Работают прямо из игры (переназначаются в оверлее Прайса — клавиша <code>/</code> → раздел <b>Клавиши</b>):</p>
+    <ul class="sv-keys">
+      <li><code>Num 1</code> — Live GPS вкл/выкл</li>
+      <li><code>Num 2</code> — Следить за игроком</li>
+      <li><code>Num 3</code> — Поворот карты по курсу (навигатор)</li>
+      <li><code>Num 4</code> — Свернуть / развернуть боковую панель</li>
+      <li><code>Num +</code> / <code>Num -</code> — Приблизить / Отдалить карту</li>
+    </ul>
+  </div>
+</div>
+<div id="prices-view" hidden>
+  <div class="pv-bar">
+    <input id="pv-q" type="search" placeholder="Поиск товара, торговца или заметки..." autocomplete="off">
+    <select id="pv-trader"><option value="">Все торговцы</option></select>
+    <span id="pv-count" class="pv-count"></span>
+  </div>
+  <div class="pv-wrap">
+    <table class="pv-tbl">
+      <thead>
+        <tr>
+          <th data-sort="name">Название</th>
+          <th data-sort="trader">Торговец</th>
+          <th data-sort="slots">Размер</th>
+          <th data-sort="buy" class="num">Покупка</th>
+          <th data-sort="sell" class="num">Продажа</th>
+          <th data-sort="perSlot" class="num">За слот</th>
+          <th data-sort="note">Лимит / заметка</th>
+        </tr>
+      </thead>
+      <tbody id="pv-body"></tbody>
+    </table>
+  </div>
+</div>
+<div id="app">
+  <aside id="side">
+    <header>
+      <div class="brand">Карта DayZ <span>офлайн</span></div>
+      <button id="hide-side" class="icon" title="Скрыть панель (Tab или Num 4)">⟨</button>
+    </header>
+
+    <div class="row">
+      <select id="map-select" title="Карта"></select>
+    </div>
+    <div class="row search">
+      <input id="search" type="search" placeholder="Поиск: город или координаты 067 023" autocomplete="off">
+      <div id="search-results"></div>
+    </div>
+
+    <nav class="tabs">
+      <button data-tab="layers" class="on">Слои</button>
+      <button data-tab="loot">Лут</button>
+      <button data-tab="marks">Метки</button>
+      <button data-tab="help">?</button>
+    </nav>
+
+    <section id="tab-layers" class="tab on">
+      <h3>Подложка</h3>
+      <div class="seg" id="base-select">
+        <button data-base="sat" class="on">Бумажная</button>
+        <button data-base="3d" title="Вид 3D-карты сверху">Спутник</button>
+      </div>
+      <div class="seg"><button id="open-3d" title="Открыть это место в 3D">3D-вид этого места</button></div>
+      <div class="seg">
+        <button id="gps-toggle" title="Включить Live GPS: первый раз обведите мини-карту в игре. Клавишу можно назначить в настройках (по умолчанию Num 1)">📡 Live GPS</button>
+        <button id="gps-follow" style="display:none" title="Карта следует за игроком">Следить</button>
+        <button id="gps-rot" style="display:none" title="Крутить карту по курсу (как в навигаторе)">🧭 Курс</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="opt-places" checked> Названия мест <kbd>L</kbd></label>
+      <label class="chk"><input type="checkbox" id="opt-grid" checked> Сетка координат <kbd>G</kbd></label>
+      <label class="chk"><input type="checkbox" id="opt-tiers"> Тиры лута <kbd>T</kbd></label>
+      <div class="tiers-legend" id="tiers-legend">
+        <span style="--c:#5ac85a">Тир 1</span><span style="--c:#f0dc3c">Тир 2</span>
+        <span style="--c:#f58c28">Тир 3</span><span style="--c:#e63232">Тир 4</span>
+        <span style="--c:#be50e6">Особые</span>
+        <input type="range" id="tiers-opacity" min="20" max="100" value="70" title="Прозрачность тиров">
+      </div>
+      <h3>События и транспорт</h3>
+      <div id="event-list" class="list"></div>
+      <h3>Зоны</h3>
+      <div id="zone-list" class="list"></div>
+    </section>
+
+    <section id="tab-loot" class="tab">
+      <h3>Постройки по типу</h3>
+      <div class="quick">
+        <button id="loot-all">Все</button><button id="loot-none">Ничего</button>
+      </div>
+      <div id="usage-list" class="list"></div>
+      <h3>Что внутри</h3>
+      <div id="cat-list" class="chips"></div>
+      <p class="note">Точки — постройки, где игра может положить лут. Наведите на точку — будет видно, что в ней лежит.</p>
+    </section>
+
+    <section id="tab-marks" class="tab">
+      <div class="quick">
+        <button id="mark-center">+ Метка в центре</button>
+        <button id="ruler-btn">Линейка <kbd>R</kbd></button>
+      </div>
+      <div id="mark-list" class="marks"></div>
+      <div class="quick">
+        <button id="mark-export">Сохранить в файл</button>
+        <label class="btn">Загрузить<input type="file" id="mark-import" accept=".json,application/json" hidden></label>
+        <button id="mark-clear" class="danger">Удалить все</button>
+      </div>
+      <p class="note">Свои метки хранятся отдельно для каждой карты. При включённом обмене они публикуются во вкладку <code>Метки</code>, а чужие метки видны с ником владельца. Правый клик по карте — поставить метку, начать измерение, скопировать координаты.</p>
+    </section>
+
+    <section id="tab-help" class="tab">
+      <h3>Управление</h3>
+      <ul class="help">
+        <li><b>Колесо</b> — масштаб, <b>левая кнопка</b> — двигать карту</li>
+        <li><b>Правый клик</b> — меню: метка, линейка, координаты</li>
+        <li><kbd>R</kbd> — линейка: клики ставят точки, двойной клик или <kbd>Esc</kbd> — закончить</li>
+        <li><kbd>M</kbd> — метка в центре экрана</li>
+        <li><kbd>G</kbd> сетка, <kbd>T</kbd> тиры, <kbd>L</kbd> названия, <kbd>B</kbd> подложка</li>
+        <li><kbd>Tab</kbd> — скрыть/показать панель, <kbd>F</kbd> — во весь экран</li>
+        <li><kbd>/</kbd> — поиск</li>
+      </ul>
+      <h3>Координаты</h3>
+      <p class="note">Внизу слева — координаты под курсором в метрах (X — на восток, Y — на север) и в формате онлайн-карт «067 023» (сотни метров). В поиск можно вписать любой из них.</p>
+      <h3>Откуда данные</h3>
+      <p class="note">Всё взято из файлов установленной игры: спутник, бумажная карта, названия, постройки с лутом, тиры, спавны событий и зон. Интернет не нужен. Пересобрать после обновления игры: <code>tools\build_map.py</code>.</p>
+    </section>
+  </aside>
+
+  <main id="map-wrap">
+    <button id="show-side" class="icon" title="Показать панель (Tab или Num 4)">⟩</button>
+    <div id="map"></div>
+    <div id="route-hud" hidden></div>
+    <div id="ruler-x" class="ruler-x"></div>
+    <div id="ruler-y" class="ruler-y"></div>
+    <div id="coords"></div>
+    <div id="measure-info"></div>
+    <div id="route-card" hidden>
+      <div class="rt-head">
+        <b>🧭 Маршрут</b>
+        <div class="rt-modes">
+          <button id="rt-car" class="on" title="По дорогам на машине">🚗</button>
+          <button id="rt-foot" title="Пешком (дороги, тропы, срезки)">🏃</button>
+        </div>
+        <button id="rt-me" class="icon" title="Старт — от моей позиции (Live GPS), маршрут пересчитывается на ходу">📡</button>
+        <button id="rt-swap" class="icon" title="Поменять А и Б местами">⇄</button>
+        <button id="rt-clear" class="icon" title="Сбросить маршрут">✕</button>
+      </div>
+      <div id="rt-summary" class="rt-summary"></div>
+      <div id="rt-points" class="rt-points"></div>
+      <div id="rt-steps-toggle" class="rt-toggle">Показать манёвры ▾</div>
+      <div id="rt-steps" class="rt-steps" hidden></div>
+    </div>
+    <div id="toast"></div>
+  </main>
+
+  <aside id="bldg-panel" hidden>
+    <div class="bp-head">
+      <span id="bp-title"></span>
+      <button id="bp-close" class="icon" title="Закрыть">✕</button>
+    </div>
+    <div class="bp-img-wrap" id="bp-img-wrap">
+      <img id="bp-img" alt="" title="Клик — увеличить">
+      <iframe id="bp-3d" hidden></iframe>
+      <span class="bp-tier" id="bp-tier"></span>
+      <div class="bp-tools">
+        <button id="bp-toggle-3d" title="Покрутить 3D-модель здания">🔄 3D</button>
+        <button id="bp-zoom" title="Открыть увеличенно">🔍</button>
+      </div>
+    </div>
+    <div class="bp-tags" id="bp-tags"></div>
+    <div class="bp-search"><input id="bp-filter" type="search" placeholder="Поиск лута..." autocomplete="off"></div>
+    <div class="bp-list" id="bp-list"></div>
+  </aside>
+</div>
+
+<div id="ctx" class="menu"></div>
+
+<div id="dlg" class="dlg" hidden>
+  <form id="dlg-form">
+    <h3 id="dlg-title">Метка</h3>
+    <input id="dlg-name" placeholder="Название" maxlength="60">
+    <div id="dlg-icons" class="icons"></div>
+    <div id="dlg-colors" class="colors"></div>
+    <textarea id="dlg-note" placeholder="Заметка" rows="3" maxlength="500"></textarea>
+    <div id="dlg-pos" class="note"></div>
+    <div class="quick">
+      <button type="submit" class="primary">Сохранить</button>
+      <button type="button" id="dlg-delete" class="danger">Удалить</button>
+      <button type="button" id="dlg-cancel">Отмена</button>
+    </div>
+  </form>
+</div>
+
+<div id="bldg-modal" class="dlg" hidden>
+  <div class="bm-box">
+    <div class="bm-head">
+      <span id="bm-title"></span>
+      <div class="bm-tabs">
+        <button id="bm-tab-img" class="on">Фото</button>
+        <button id="bm-tab-3d">🔄 3D-модель</button>
+      </div>
+      <button id="bm-close" class="icon" title="Закрыть (Esc)">✕</button>
+    </div>
+    <div class="bm-body">
+      <img id="bm-img" alt="">
+      <iframe id="bm-3d" hidden></iframe>
+    </div>
+  </div>
+</div>
+
+<script src="app/vendor/leaflet/leaflet.js"></script>
+<script src="data/maps.js"></script>
+<script src="data/detected.js"></script>
+<script src="data/loot_catalog.js"></script>
+<script src="data/roads_chernarus.js"></script>
+<script src="app/router.js"></script>
+<script>
+  // данные всех собранных карт (список пишет tools\build_map.py)
+  for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
+</script>
+<script src="app/marks_sync.js?v=1" defer></script>
+<script src="app/map.js?v=9" defer></script>
+</body>
+</html>

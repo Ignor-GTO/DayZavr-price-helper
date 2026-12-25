@@ -1,0 +1,1683 @@
+(() => {
+  "use strict";
+
+  const $ = (s) => document.querySelector(s);
+  const el = (tag, cls, html) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    return e;
+  };
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  const store = {
+    get(k, d) {
+      try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; }
+    },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* хранилище недоступно */ } },
+  };
+
+  // ---------- справочники ----------
+  const USAGE = {
+    Military: ["Военные", "#ff4d4d"], Police: ["Полиция", "#4d8dff"], Medic: ["Медицина", "#ff7ab8"],
+    Firefighter: ["Пожарные", "#ff9533"], Prison: ["Тюрьма", "#b0b0b0"], Hunting: ["Охота", "#46c878"],
+    Industrial: ["Промзона", "#d8b24a"], Farm: ["Фермы", "#a8dc5a"], School: ["Школы", "#b08cff"],
+    Office: ["Офисы", "#5ad6dc"], Town: ["Город", "#f2ead2"], Village: ["Деревня", "#cbb88f"],
+    Coast: ["Побережье", "#6cc0ff"], Lunapark: ["Парк аттракционов", "#ff5ad7"],
+    Historical: ["Исторические", "#d79e6e"], ContaminatedArea: ["Заражённая зона", "#c4ff3a"],
+    SeasonalEvent: ["Праздничные", "#ffffff"],
+  };
+  // разделы построек (как на iZurvive / xam.nu)
+  const USAGE_SECTIONS = [
+    ["Военные и силовые", ["Military", "Police", "Prison", "Firefighter"]],
+    ["Медицина", ["Medic"]],
+    ["Жилые и гражданские", ["Town", "Village", "Office", "School"]],
+    ["Промышленность и фермы", ["Industrial", "Farm"]],
+    ["Природа и побережье", ["Hunting", "Coast"]],
+    ["Особые места", ["Historical", "Lunapark", "ContaminatedArea", "SeasonalEvent"]],
+  ];
+  const CATS = {
+    weapons: "Оружие", clothes: "Одежда", food: "Еда", tools: "Инструменты",
+    containers: "Сумки и ёмкости", explosives: "Взрывчатка", books: "Книги", lootdispatch: "Прочее",
+  };
+  // событие: [подпись, значок, группа]
+  const EVENTS = {
+    VehicleCivilianSedan: ["Седан Olga 24", "🚗", "veh"], VehicleSedan02: ["Sarka 120", "🚗", "veh"],
+    VehicleHatchback02: ["Gunter 2", "🚗", "veh"], VehicleOffroadHatchback: ["Ada 4x4", "🚙", "veh"],
+    VehicleOffroad02: ["M1025 (Хамви)", "🚙", "veh"], VehicleTruck01: ["Грузовик M3S", "🚚", "veh"],
+    VehicleTransitBus: ["Автобус", "🚌", "veh"], VehicleMotorbike: ["Мотоцикл", "🏍", "veh"],
+    VehicleBoat: ["Лодка", "⛵", "veh"], VehicleOffroad: ["Внедорожник", "🚙", "veh"],
+    VehicleMilitaryBoat: ["Военный катер", "🚤", "veh"],
+    StaticAmbulance: ["Скорая помощь", "🚑", "static"], StaticBoatFishing: ["Рыбацкая лодка", "🎣", "static"],
+    StaticBoatMilitary: ["Военная лодка", "⚓", "static"], StaticContainerLocked: ["Запертый контейнер", "🔒", "static"],
+    StaticScientist: ["Лагерь учёных", "🔬", "static"],
+    StaticHeliCrash: ["Крушение вертолёта", "🚁", "static"], StaticPoliceCar: ["Полицейская машина", "🚓", "static"],
+    StaticPoliceSituation: ["Полицейский кордон", "🚨", "static"], StaticMilitaryConvoy: ["Военный конвой", "🪖", "static"],
+    StaticTrain: ["Поезд", "🚂", "static"], StaticAirplaneCrate: ["Груз самолёта", "📦", "static"],
+    StaticContaminatedArea: ["Заражённая зона (динамическая)", "☣", "static"],
+    StaticSantaCrash: ["Сани Санты", "🎅", "static"], StaticChristmasTree: ["Ёлка", "🎄", "static"],
+    StaticHeliCrashBig: ["Крушение большого вертолёта", "🚁", "static"],
+    StaticWaterTruck: ["Водовоз", "🚛", "static"], ItemBricks: ["Кирпичи", "🧱", "static"],
+    StaticBonfire: ["Костёр", "🔥", "static"], ItemPlanks: ["Доски", "🪵", "static"], Loot: ["Лут", "🎒", "static"],
+    InfectedVillage: ["Заражённые: деревня", "🧟", "inf"], InfectedSolitude: ["Заражённые: одиночки", "🧟", "inf"],
+    InfectedArmy: ["Заражённые: военные", "🧟", "inf"], InfectedCity: ["Заражённые: город", "🧟", "inf"],
+    InfectedMedic: ["Заражённые: медики", "🧟", "inf"], InfectedPolice: ["Заражённые: полиция", "🧟", "inf"],
+    InfectedFirefighter: ["Заражённые: пожарные", "🧟", "inf"], InfectedPrisoner: ["Заражённые: заключённые", "🧟", "inf"],
+    AnimalDeer: ["Олени", "🦌", "ani"], AnimalCow: ["Коровы", "🐄", "ani"], AnimalSheep: ["Овцы", "🐑", "ani"],
+    AnimalRoeDeer: ["Косули", "🦌", "ani"], AnimalWolf: ["Волки", "🐺", "ani"], AnimalWildBoar: ["Кабаны", "🐗", "ani"],
+    AnimalGoat: ["Козы", "🐐", "ani"], AnimalPig: ["Свиньи", "🐖", "ani"], AnimalBear: ["Медведи", "🐻", "ani"],
+  };
+  const EVENT_GROUPS = { veh: "Транспорт", static: "События", inf: "Заражённые", ani: "Животные", other: "Прочее" };
+  const TERRITORY = {
+    wolf: ["Волки", "#ff5d5d"], bear: ["Медведи", "#b07a3c"], zombie: ["Заражённые", "#9ccf3a"],
+    red_deer: ["Олени", "#d9a066"], roe_deer: ["Косули", "#e6c08a"], wild_boar: ["Кабаны", "#a0705a"],
+    wildboar: ["Кабаны (2)", "#a0705a"], hare: ["Зайцы", "#cfcfcf"], hen: ["Куры", "#ffe08a"],
+    cattle: ["Коровы", "#f0f0f0"], domestic_animals: ["Домашние животные", "#e0d0b0"], pig: ["Свиньи", "#ffb0c0"],
+    sheep_goat: ["Овцы и козы", "#f5f5dc"], fox: ["Лисы", "#ff8c3a"], reindeer: ["Северные олени", "#c8b8a0"],
+    goat: ["Козы", "#e8e0c8"], sheep: ["Овцы", "#f5f5dc"], mouflon: ["Муфлоны", "#b8946a"],
+    monitor: ["Вараны", "#8fa86a"], dobermann_shepherd: ["Собаки", "#8a6f5a"],
+  };
+  const PLACE_TYPES = {
+    Capital: "Крупный город", City: "Город", Village: "Деревня", Local: "Местность", Hill: "Высота",
+    Camp: "Лагерь", Marine: "Залив", Ruin: "Руины", RailroadStation: "Станция", LocalOffice: "Сельсовет",
+  };
+  const ICONS = ["⭐", "🏠", "⛺", "🚗", "🎒", "📦", "⚠", "💀", "🎯", "🏁", "💧", "🍖", "🔫", "💊", "🔑", "❓"];
+  const COLORS = ["#e0583a", "#ff4d4d", "#ff9533", "#f2d43c", "#58c25a", "#2fb5a8", "#4d8dff", "#8c6cff", "#ff7ab8", "#7a7a7a", "#ffffff", "#222222"];
+  const NOTHING = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+  const UI = Object.assign({
+    map: null, base: "3d", places: true, grid: true, tiers: false, tiersOpacity: 70,
+    usages: [], cats: [], events: [], zones: [], side: true, tab: "layers",
+  }, store.get("dzmap.ui", {}));
+  const saveUI = () => store.set("dzmap.ui", UI);
+
+  // ---------- состояние ----------
+  let map = null, D = null, base = null, tiersLayer = null, gridLayer = null;
+  const groups = {};      // слои событий и зон по ключу
+  let placeLayer = null, lootLayer = null, markLayer = null;
+  let marks = [];
+  const lootTip = L.tooltip({ className: "loot-tip", direction: "top", offset: [0, -6] });
+
+  const maps = (window.DZ_MAPS || []).filter((m) => window.DZ_DATA && window.DZ_DATA[m.key]);
+
+  // ---------- координаты ----------
+  const pad = (n, w) => String(Math.max(0, Math.floor(n))).padStart(w, "0");
+  const fmtPos = (x, z) => `${pad(x / 100, 3)} ${pad(z / 100, 3)}`;
+  const fmtDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} км` : `${Math.round(m)} м`);
+  const toLL = (x, z) => L.latLng(z, x);
+
+  const baseZoom = (d) => d.baseZoom ?? d.maxNative;   // уровень, на котором вся карта = mosaic пикселей
+
+  function makeCRS(d) {
+    const a = d.mosaic / (d.size * 2 ** baseZoom(d));
+    return L.extend({}, L.CRS.Simple, {
+      transformation: new L.Transformation(a, 0, -a, d.mosaic / 2 ** baseZoom(d)),
+    });
+  }
+
+  function pxPerKm(z) {
+    return 1000 * (D.mosaic / (D.size * 2 ** baseZoom(D))) * 2 ** z;
+  }
+
+  // ---------- карта ----------
+  function openMap(key, view) {
+    D = window.DZ_DATA[key];
+    UI.map = key;
+    saveUI();
+    if (map) map.remove();
+    Object.keys(groups).forEach((k) => delete groups[k]);
+    const W = D.size;
+    const bounds = L.latLngBounds([0, 0], [W, W]);
+    map = L.map("map", {
+      crs: makeCRS(D), minZoom: 0, maxZoom: baseZoom(D) + 3, zoomSnap: 0.25, zoomDelta: 0.5,
+      wheelPxPerZoomLevel: 110, preferCanvas: true, attributionControl: false, zoomControl: false,
+      maxBounds: bounds.pad(0.25), maxBoundsViscosity: 0.8,
+    });
+    L.control.zoom({ position: "topright", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" }).addTo(map);
+    L.control.scale({ imperial: false, maxWidth: 160, position: "bottomright" }).addTo(map);
+    const syncMinZoom = () => {
+      const z = Math.floor(map.getBoundsZoom(bounds, false) * 4) / 4;
+      map.setMinZoom(z);
+      if (map.getZoom() < z) map.setZoom(z);
+    };
+    syncMinZoom();
+    map.on("resize", syncMinZoom);
+    if (view) map.setView(toLL(view.x, view.z), Math.max(view.zoom, map.getMinZoom()));
+    else map.fitBounds(bounds);
+
+    setBase(UI.base, false);
+    tiersLayer = L.imageOverlay(`tiles/${key}/tiers.png`, bounds, {
+      opacity: UI.tiersOpacity / 100, className: "tiers-img", interactive: false,
+    });
+    gridLayer = makeGrid();
+    placeLayer = L.layerGroup();
+    for (const p of D.places) {
+      L.marker(toLL(p.x, p.z), {
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div class="place ${esc(p.type)}">${esc(p.name)}</div>` }),
+        interactive: false, keyboard: false,
+      }).addTo(placeLayer);
+    }
+    placeLayer.addTo(map);
+    lootLayer = L.featureGroup().addTo(map);
+    lootLayer.on("mouseover", (e) => {
+      const o = e.layer.options;
+      lootTip.setLatLng(e.layer.getLatLng()).setContent(lootHtml(o.proto, o.at));
+      map.openTooltip(lootTip);
+    });
+    lootLayer.on("mouseout", () => map.closeTooltip(lootTip));
+    lootLayer.on("click", (e) => {
+      L.DomEvent.stop(e);
+      const o = e.layer.options;
+      openBuildingPanel(o.proto, o.at);
+    });
+    markLayer = L.layerGroup().addTo(map);
+
+    map.on("zoomend", onZoom);
+    map.on("move zoom resize", updateRulers);
+    map.on("moveend", saveHash);
+    map.on("mousemove", (e) => showCoords(e.latlng));
+    map.on("mouseout", () => { $("#coords").textContent = coordsIdle(); });
+    map.on("contextmenu", openMenu);
+    map.on("click", onMapClick);
+    map.on("dblclick", (e) => { if (ruler.on) { L.DomEvent.stop(e); finishRuler(); } });
+
+    buildSideLists();
+    applyToggles();
+    refreshLoot();
+    loadMarks();
+    if (window.DZMarks) DZMarks.start(D.key);
+    onZoom();
+    $("#coords").textContent = coordsIdle();
+    $("#map-select").value = key;
+    $("#opt-places").closest("label").style.display = D.places.length ? "" : "none";
+    resetRuler();
+  }
+
+  // старая «бумажная» подложка убрана; видны «sat» (подписана «Бумажная») и «3d» (подписана «Спутник»)
+  function visibleBases() {
+    return (D.bases || ["sat"]).filter((b) => b !== "paper");
+  }
+  function cycleBase() {
+    const bs = visibleBases();
+    setBase(bs[(bs.indexOf(UI.base) + 1) % bs.length]);
+  }
+
+  function setBase(kind, remember = true) {
+    const bases = visibleBases();
+    document.querySelectorAll("#base-select button").forEach((b) => { b.style.display = bases.includes(b.dataset.base) ? "" : "none"; });
+    if (!bases.includes(kind)) { kind = bases[0]; remember = false; }
+    if (remember) { UI.base = kind; saveUI(); }
+    if (base) map.removeLayer(base);
+    base = L.tileLayer(`tiles/${D.key}/${kind}/{z}/{x}/{y}.webp`, {
+      tileSize: 256, maxNativeZoom: D.maxNative, minNativeZoom: 0, maxZoom: baseZoom(D) + 3,
+      noWrap: true, bounds: L.latLngBounds([0, 0], [D.size, D.size]), errorTileUrl: NOTHING, keepBuffer: 3,
+    }).addTo(map);
+    base.bringToBack();
+    document.querySelectorAll("#base-select button").forEach((b) => b.classList.toggle("on", b.dataset.base === kind));
+    $("#map").style.background = kind === "paper" ? "#f2eee2" : "#0c0d10";
+    $("#app").classList.toggle("paper", kind === "paper");
+    if (gridLayer) gridLayer.redraw();
+  }
+
+  function onZoom() {
+    const z = map.getZoom();
+    const c = map.getContainer();
+    for (const n of [2, 3, 4, 5]) c.classList.toggle(`z-lt${n}`, z < n);
+    const r = lootRadius();
+    if (r !== lootLayer._r) refreshLoot();
+    updateRulers();
+  }
+
+  // ---------- сетка ----------
+  function makeGrid() {
+    const Grid = L.GridLayer.extend({
+      createTile(coords) {
+        const t = document.createElement("canvas");
+        const dpr = window.devicePixelRatio || 1;
+        const s = this.getTileSize();
+        t.width = s.x * dpr; t.height = s.y * dpr;
+        const g = t.getContext("2d");
+        g.scale(dpr, dpr);
+        const nw = map.unproject(coords.scaleBy(s), coords.z);
+        const se = map.unproject(coords.add([1, 1]).scaleBy(s), coords.z);
+        const x0 = nw.lng, x1 = se.lng, z0 = se.lat, z1 = nw.lat;
+        const ppk = pxPerKm(coords.z);
+        const ink = UI.base === "paper" ? "60,60,60" : "255,255,255";
+        const steps = ppk >= 400 ? [[100, `rgba(${ink},.14)`], [1000, `rgba(${ink},.42)`]] : [[1000, `rgba(${ink},.36)`]];
+        for (const [step, color] of steps) {
+          g.strokeStyle = color;
+          g.lineWidth = step === 1000 ? 1.2 : 1;
+          g.beginPath();
+          for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) {
+            if (x < 0 || x > D.size) continue;
+            const px = Math.round(((x - x0) / (x1 - x0)) * s.x) + 0.5;
+            g.moveTo(px, Math.max(0, ((z1 - D.size) / (z1 - z0)) * s.y)); g.lineTo(px, Math.min(s.y, (z1 / (z1 - z0)) * s.y));
+          }
+          for (let z = Math.ceil(z0 / step) * step; z <= z1; z += step) {
+            if (z < 0 || z > D.size) continue;
+            const py = Math.round(((z1 - z) / (z1 - z0)) * s.y) + 0.5;
+            g.moveTo(Math.max(0, (-x0 / (x1 - x0)) * s.x), py); g.lineTo(Math.min(s.x, ((D.size - x0) / (x1 - x0)) * s.x), py);
+          }
+          g.stroke();
+        }
+        return t;
+      },
+    });
+    return new Grid({ tileSize: 256, pane: "overlayPane", zIndex: 5, noWrap: true });
+  }
+
+  function updateRulers() {
+    const rx = $("#ruler-x"), ry = $("#ruler-y");
+    if (!UI.grid || !map) { rx.innerHTML = ry.innerHTML = ""; return; }
+    const ppk = pxPerKm(map.getZoom());
+    const step = ppk >= 400 ? 100 : 1000;
+    const b = map.getBounds();
+    const size = map.getSize();
+    let hx = "", hy = "";
+    const label = (v) => (step === 100 ? pad(v / 100, 3) : pad(v / 1000, 2));
+    for (let x = Math.ceil(Math.max(0, b.getWest()) / step) * step; x <= Math.min(D.size, b.getEast()); x += step) {
+      const p = map.latLngToContainerPoint([0, x]).x;
+      if (p > 30 && p < size.x - 10) hx += `<span class="${step === 100 && x % 1000 ? "minor" : ""}" style="left:${p}px">${label(x)}</span>`;
+    }
+    for (let z = Math.ceil(Math.max(0, b.getSouth()) / step) * step; z <= Math.min(D.size, b.getNorth()); z += step) {
+      const p = map.latLngToContainerPoint([z, 0]).y;
+      if (p > 18 && p < size.y - 10) hy += `<span class="${step === 100 && z % 1000 ? "minor" : ""}" style="top:${p}px">${label(z)}</span>`;
+    }
+    rx.innerHTML = hx; ry.innerHTML = hy;
+  }
+
+  // ---------- координаты под курсором ----------
+  function coordsIdle() { return `${D.title}  ·  наведите на карту`; }
+  function showCoords(ll) {
+    const x = ll.lng, z = ll.lat;
+    if (x < 0 || z < 0 || x > D.size || z > D.size) { $("#coords").textContent = coordsIdle(); return; }
+    let s = `X ${pad(x, 5)}  Y ${pad(z, 5)}   ${fmtPos(x, z)}`;
+    if (ruler.on && ruler.pts.length) {
+      const last = ruler.pts[ruler.pts.length - 1];
+      s += `\nот точки ${fmtDist(map.distance(last, ll))}, азимут ${azimuth(last, ll)}°`;
+    }
+    $("#coords").textContent = s;
+  }
+
+  // ---------- лут ----------
+  function lootRadius() {
+    const z = map.getZoom();
+    return z < 2.5 ? 1.8 : z < 4 ? 3 : z < 5.5 ? 4.5 : 6;
+  }
+
+  function lootHtml(p, at) {
+    const cat = window.DZ_LOOT_CATALOG;
+    const hasImg = cat && cat.protoModels && cat.protoModels[p.name] !== undefined;
+    const dots = p.usage.map((u) => `<i style="background:${(USAGE[u] || [0, "#ccc"])[1]}"></i>`).join("");
+    const img = hasImg ? `<img src="img/buildings/${encodeURIComponent(p.name)}.webp" alt="">` : "";
+    const us = p.usage.map((u) => (USAGE[u] ? USAGE[u][0] : u)).join(", ") || "—";
+    return `${dots ? `<div class="lt-dots">${dots}</div>` : ""}${img}<b>${esc(p.name.toLowerCase())}</b>Тип: ${esc(us)}<br>Мест: ${p.points}, макс. вещей: ${p.max || "?"}<br><small>${fmtPos(at[0], at[1])} · клик — список лута</small>`;
+  }
+
+  // ---------- карточка здания (xam.nu) ----------
+  let tierCtx = null, tierKey = null, curBldg = null;
+  function ensureTierCanvas(key) {
+    if (tierKey === key && tierCtx) return Promise.resolve(tierCtx);
+    return new Promise((res) => {
+      const im = new Image();
+      im.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = im.width; c.height = im.height;
+        const g = c.getContext("2d", { willReadFrequently: true });
+        g.drawImage(im, 0, 0);
+        tierCtx = g; tierKey = key;
+        res(g);
+      };
+      im.onerror = () => res(null);
+      im.src = `tiles/${key}/tiers.png`;
+    });
+  }
+  function sampleTier(g, x, z) {
+    if (!g || !D) return 0;
+    const px = Math.min(g.canvas.width - 1, Math.max(0, Math.floor((x / D.size) * g.canvas.width)));
+    const py = Math.min(g.canvas.height - 1, Math.max(0, Math.floor((1 - z / D.size) * g.canvas.height)));
+    const [r, gr, b, a] = g.getImageData(px, py, 1, 1).data;
+    if (a < 30) return 0;
+    const pal = [[1, 90, 200, 90], [2, 240, 220, 60], [3, 245, 140, 40], [4, 230, 50, 50], [5, 190, 80, 230]];
+    let best = 0, bd = 1e9;
+    for (const [t, pr, pg, pb] of pal) {
+      const d = (r - pr) ** 2 + (gr - pg) ** 2 + (b - pb) ** 2;
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
+  }
+
+  function renderBuildingLoot() {
+    const listEl = $("#bp-list");
+    listEl.innerHTML = "";
+    const cat = window.DZ_LOOT_CATALOG;
+    if (!curBldg || !cat) return;
+    const { p, tier } = curBldg;
+    const q = ($("#bp-filter").value || "").trim().toLowerCase();
+    const uSet = new Set(p.usage), cSet = new Set(p.cats);
+    const byCat = {};
+    for (const it of cat.items) {
+      if (!it.u.some((u) => uSet.has(u))) continue;
+      if (cSet.size && !cSet.has(it.c)) continue;
+      if (tier && it.t.length && !it.t.includes(tier)) continue;
+      if (q && !it.n.toLowerCase().includes(q) && !it.d.toLowerCase().includes(q) && !it.id.toLowerCase().includes(q)) continue;
+      (byCat[it.c] = byCat[it.c] || []).push(it);
+    }
+    const keys = Object.keys(byCat).sort((a, b) => (CATS[a] || a).localeCompare(CATS[b] || b, "ru"));
+    if (!keys.length) { listEl.innerHTML = '<div class="bp-item"><small>Ничего не найдено</small></div>'; return; }
+    for (const ck of keys) {
+      const arr = byCat[ck];
+      const hdr = el("div", "bp-cat", `<span>${esc(CATS[ck] || ck)} (${arr.length})</span><span>−</span>`);
+      const box = el("div", "");
+      hdr.onclick = () => {
+        const hide = box.style.display !== "none";
+        box.style.display = hide ? "none" : "";
+        hdr.lastChild.textContent = hide ? "+" : "−";
+      };
+      for (const it of arr) {
+        box.append(el("div", "bp-item", `<b>${esc(it.n)}</b>${it.d ? `<small title="${esc(it.d)}">${esc(it.d)}</small>` : ""}`));
+      }
+      listEl.append(hdr, box);
+    }
+  }
+
+  async function openBuildingPanel(p, at) {
+    const panel = $("#bldg-panel");
+    $("#bp-title").textContent = p.name.toLowerCase();
+    $("#bp-title").title = p.name;
+    const cat = window.DZ_LOOT_CATALOG;
+    const modelIdx = cat && cat.protoModels ? cat.protoModels[p.name] : undefined;
+    const hasImg = modelIdx !== undefined;
+    const wrap = $("#bp-img-wrap");
+    wrap.style.display = hasImg ? "" : "none";
+    $("#bp-img").hidden = false;
+    $("#bp-3d").hidden = true;
+    $("#bp-3d").src = "about:blank";
+    $("#bp-toggle-3d").classList.remove("on");
+    if (hasImg) $("#bp-img").src = `img/buildings/${encodeURIComponent(p.name)}.webp`;
+    const g = D && D.tiers ? await ensureTierCanvas(D.key) : null;
+    const tier = sampleTier(g, at[0], at[1]);
+    const tierEl = $("#bp-tier");
+    tierEl.textContent = tier === 5 ? "ОСОБЫЕ" : tier ? `УРОВЕНЬ ${tier}` : "";
+    tierEl.style.display = tier ? "" : "none";
+    const tags = $("#bp-tags");
+    tags.innerHTML = "";
+    for (const u of p.usage) {
+      const bg = (USAGE[u] && USAGE[u][1]) || "#ccc";
+      const sp = el("span", "bp-tag", esc(u));
+      sp.style.background = bg;
+      tags.append(sp);
+    }
+    $("#bp-filter").value = "";
+    curBldg = { p, at, tier, modelIdx };
+    renderBuildingLoot();
+    panel.hidden = false;
+    setTimeout(() => map && map.invalidateSize(), 50);
+  }
+  function setCard3D(on) {
+    if (!curBldg || curBldg.modelIdx === undefined) return;
+    $("#bp-img").hidden = on;
+    $("#bp-3d").hidden = !on;
+    $("#bp-3d").src = on ? `bldg3d.html?m=${curBldg.modelIdx}` : "about:blank";
+    $("#bp-toggle-3d").classList.toggle("on", on);
+  }
+  function openBuildingModal(mode) {
+    if (!curBldg || curBldg.modelIdx === undefined) return;
+    $("#bm-title").textContent = curBldg.p.name.toLowerCase();
+    $("#bm-img").src = `img/buildings/${encodeURIComponent(curBldg.p.name)}.webp`;
+    setModalMode(mode);
+    $("#bldg-modal").hidden = false;
+  }
+  function setModalMode(mode) {
+    const is3d = mode === "3d";
+    $("#bm-img").hidden = is3d;
+    $("#bm-3d").hidden = !is3d;
+    $("#bm-3d").src = is3d && curBldg ? `bldg3d.html?m=${curBldg.modelIdx}` : "about:blank";
+    $("#bm-tab-img").classList.toggle("on", !is3d);
+    $("#bm-tab-3d").classList.toggle("on", is3d);
+  }
+  function closeBuildingModal() {
+    $("#bldg-modal").hidden = true;
+    $("#bm-3d").src = "about:blank";
+  }
+  $("#bp-toggle-3d").onclick = () => setCard3D($("#bp-3d").hidden);
+  $("#bp-zoom").onclick = () => openBuildingModal($("#bp-3d").hidden ? "img" : "3d");
+  $("#bp-img").onclick = () => openBuildingModal("img");
+  $("#bm-tab-img").onclick = () => setModalMode("img");
+  $("#bm-tab-3d").onclick = () => setModalMode("3d");
+  $("#bm-close").onclick = closeBuildingModal;
+  $("#bldg-modal").onclick = (e) => { if (e.target.id === "bldg-modal") closeBuildingModal(); };
+  $("#bp-close").onclick = () => { $("#bp-3d").src = "about:blank"; $("#bldg-panel").hidden = true; setTimeout(() => map && map.invalidateSize(), 50); };
+  $("#bp-filter").oninput = renderBuildingLoot;
+
+  function refreshLoot() {
+    if (!lootLayer) return;
+    lootLayer.clearLayers();
+    const r = lootRadius();
+    lootLayer._r = r;
+    if (!UI.usages.length) return;
+    const on = new Set(UI.usages);
+    const cats = new Set(UI.cats);
+    const renderer = L.canvas({ padding: 0.3 });
+    for (const at of D.loot) {
+      const p = D.lootProtos[at[2]];
+      const u = p.usage.find((x) => on.has(x));
+      if (!u) continue;
+      if (cats.size && !p.cats.some((c) => cats.has(c))) continue;
+      L.circleMarker(toLL(at[0], at[1]), {
+        renderer, radius: r, color: "#000", weight: 1, opacity: 0.7,
+        fillColor: (USAGE[u] || [0, "#ccc"])[1], fillOpacity: 0.9, proto: p, at,
+      }).addTo(lootLayer);
+    }
+  }
+
+  // ---------- события и зоны ----------
+  function eventLayer(name) {
+    const [label, icon] = EVENTS[name] || [name, "•"];
+    const g = L.layerGroup();
+    const isGas = name === "StaticContaminatedArea";
+    const renderer = isGas ? L.canvas({ padding: 0.3 }) : null;
+    for (const [x, z] of D.events[name]) {
+      if (isGas) {
+        L.circle(toLL(x, z), { radius: 120, renderer, color: "#c4ff3a", weight: 2, fillOpacity: 0.16, dashArray: "6 4" })
+          .bindTooltip(`${esc(label)}<br><small>радиус 120 м · ${fmtPos(x, z)}</small>`).addTo(g);
+      }
+      L.marker(toLL(x, z), {
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div class="ev-icon">${icon}</div>` }),
+        keyboard: false,
+      }).bindTooltip(`${esc(label)}<br><small>${fmtPos(x, z)}</small>`, { direction: "top", offset: [0, -12] }).addTo(g);
+    }
+    return g;
+  }
+
+  function zoneLayer(key) {
+    const g = L.layerGroup();
+    const renderer = L.canvas({ padding: 0.3 });
+    if (key === "areas") {
+      for (const a of D.areas) {
+        L.circle(toLL(a.x, a.z), { radius: a.r, renderer, color: "#c4ff3a", weight: 2, fillOpacity: 0.18, dashArray: "6 4" })
+          .bindTooltip(`☣ Заражённая зона<br><small>${esc(a.name)} · радиус ${Math.round(a.r)} м</small>`).addTo(g);
+      }
+    } else if (key === "spawns") {
+      for (const [x, z, grp] of D.spawns) {
+        L.circleMarker(toLL(x, z), { radius: 5, renderer, color: "#fff", weight: 1, fillColor: "#3ddc84", fillOpacity: 0.9 })
+          .bindTooltip(`Спавн игрока${grp ? ` · ${esc(grp)}` : ""}<br><small>${fmtPos(x, z)}</small>`).addTo(g);
+      }
+    } else if (key.startsWith("terr:")) {
+      const kind = key.slice(5);
+      const [label, color] = TERRITORY[kind] || [kind, "#ccc"];
+      for (const [x, z, r, zname] of D.territories[kind]) {
+        L.circle(toLL(x, z), { radius: r, renderer, color, weight: 1, fillOpacity: 0.12 })
+          .bindTooltip(`${esc(label)}${zname ? ` · ${esc(zname)}` : ""}`).addTo(g);
+      }
+    }
+    return g;
+  }
+
+  function toggleGroup(key, on, make) {
+    if (on) {
+      if (!groups[key]) groups[key] = make();
+      groups[key].addTo(map);
+    } else if (groups[key]) {
+      map.removeLayer(groups[key]);
+    }
+  }
+
+  // ---------- панель ----------
+  function checkRow(parent, { label, on, count, dot, ico, change }) {
+    const l = el("label", "chk");
+    const i = el("input");
+    i.type = "checkbox";
+    i.checked = on;
+    i.addEventListener("change", () => change(i.checked));
+    l.append(i);
+    if (dot) { const d = el("span", "dot"); d.style.background = dot; l.append(d); }
+    if (ico) l.append(el("span", "ico", ico));
+    l.append(el("span", "", esc(label)));
+    if (count != null) l.append(el("span", "n", count));
+    parent.append(l);
+    return i;
+  }
+
+  function buildSideLists() {
+    const ev = $("#event-list");
+    ev.innerHTML = "";
+    const names = Object.keys(D.events);
+    for (const grp of Object.keys(EVENT_GROUPS)) {
+      const list = names.filter((n) => ((EVENTS[n] || [])[2] || "other") === grp)
+        .sort((a, b) => (EVENTS[a] || [a])[0].localeCompare((EVENTS[b] || [b])[0], "ru"));
+      if (!list.length) continue;
+      ev.append(el("div", "note", `<b>${EVENT_GROUPS[grp]}</b>`));
+      for (const n of list) {
+        const [label, icon] = EVENTS[n] || [n, "•"];
+        checkRow(ev, {
+          label, ico: icon, count: D.events[n].length, on: UI.events.includes(n),
+          change(v) { setIn(UI.events, n, v); toggleGroup("ev:" + n, v, () => eventLayer(n)); },
+        });
+      }
+    }
+    const zl = $("#zone-list");
+    zl.innerHTML = "";
+    const zones = [];
+    if (D.areas.length) zones.push(["areas", "Заражённые зоны (статичные)", D.areas.length, "#c4ff3a"]);
+    if (D.spawns.length) zones.push(["spawns", "Спавны игроков", D.spawns.length, "#3ddc84"]);
+    for (const k of Object.keys(D.territories)) {
+      const [label, color] = TERRITORY[k] || [k, "#ccc"];
+      zones.push(["terr:" + k, "Территории: " + label.toLowerCase(), D.territories[k].length, color]);
+    }
+    for (const [k, label, n, color] of zones) {
+      checkRow(zl, {
+        label, count: n, dot: color, on: UI.zones.includes(k),
+        change(v) { setIn(UI.zones, k, v); toggleGroup("zone:" + k, v, () => zoneLayer(k)); },
+      });
+    }
+
+    const ul = $("#usage-list");
+    ul.innerHTML = "";
+    const counts = {};
+    for (const at of D.loot) for (const u of D.lootProtos[at[2]].usage) counts[u] = (counts[u] || 0) + 1;
+    const known = new Set(USAGE_SECTIONS.flatMap((s) => s[1]));
+    const sections = USAGE_SECTIONS.map(([t, list]) => [t, list.filter((u) => counts[u])]);
+    const rest = Object.keys(counts).filter((u) => !known.has(u));
+    if (rest.length) sections.push(["Прочее", rest]);
+    for (const [title, list] of sections) {
+      if (!list.length) continue;
+      const head = el("div", "note sect", `<b>${esc(title)}</b>`);
+      head.title = "Клик — включить/выключить весь раздел";
+      ul.append(head);
+      const rows = list.map((u) => {
+        const [label, color] = USAGE[u] || [u, "#ccc"];
+        return [u, checkRow(ul, {
+          label, dot: color, count: counts[u], on: UI.usages.includes(u),
+          change(v) { setIn(UI.usages, u, v); refreshLoot(); },
+        })];
+      });
+      head.addEventListener("click", () => {
+        const on = !rows.every(([u]) => UI.usages.includes(u));
+        for (const [u, cb] of rows) { setIn(UI.usages, u, on); cb.checked = on; }
+        refreshLoot();
+      });
+    }
+    const cl = $("#cat-list");
+    cl.innerHTML = "";
+    const have = new Set(D.lootProtos.flatMap((p) => p.cats));
+    for (const c of Object.keys(CATS).filter((c) => have.has(c))) {
+      const b = el("button", UI.cats.includes(c) ? "on" : "", CATS[c]);
+      b.addEventListener("click", () => {
+        const v = !UI.cats.includes(c);
+        setIn(UI.cats, c, v);
+        b.classList.toggle("on", v);
+        refreshLoot();
+      });
+      cl.append(b);
+    }
+    for (const h of document.querySelectorAll("#tab-layers h3, #tab-loot h3")) {
+      if (h.dataset.foldInit || h.textContent.trim() === "Подложка") continue;
+      h.dataset.foldInit = "1";
+      h.classList.add("fold");
+      h.addEventListener("click", () => {
+        const folded = h.classList.toggle("folded");
+        for (let el = h.nextElementSibling; el && el.tagName !== "H3"; el = el.nextElementSibling) {
+          el.style.display = folded ? "none" : "";
+        }
+      });
+    }
+  }
+
+  function setIn(arr, v, on) {
+    const i = arr.indexOf(v);
+    if (on && i < 0) arr.push(v);
+    if (!on && i >= 0) arr.splice(i, 1);
+    saveUI();
+  }
+
+  function applyToggles() {
+    $("#opt-places").checked = UI.places;
+    $("#opt-grid").checked = UI.grid;
+    $("#opt-tiers").checked = UI.tiers;
+    $("#tiers-opacity").value = UI.tiersOpacity;
+    map.getContainer().classList.toggle("no-places", !UI.places);
+    if (UI.grid) gridLayer.addTo(map); else map.removeLayer(gridLayer);
+    if (UI.tiers && D.tiers) tiersLayer.addTo(map); else map.removeLayer(tiersLayer);
+    $("#tiers-legend").classList.toggle("on", UI.tiers);
+    $("#opt-tiers").closest("label").style.display = D.tiers ? "" : "none";
+    for (const n of UI.events) if (D.events[n]) toggleGroup("ev:" + n, true, () => eventLayer(n));
+    for (const k of UI.zones) {
+      const ok = k === "areas" ? D.areas.length : k === "spawns" ? D.spawns.length : D.territories[k.slice(5)];
+      if (ok) toggleGroup("zone:" + k, true, () => zoneLayer(k));
+    }
+    updateRulers();
+  }
+
+  function flip(opt) {
+    UI[opt] = !UI[opt];
+    saveUI();
+    applyToggles();
+  }
+
+  // ---------- поиск ----------
+  const norm = (s) => s.toLowerCase().replace(/ё/g, "е").trim();
+
+  function parseCoords(q) {
+    const m = q.match(/^\s*(\d{1,5}(?:[.,]\d+)?)\s*[\s,;:/x×]\s*(\d{1,5}(?:[.,]\d+)?)\s*$/i);
+    if (!m) return null;
+    let x = parseFloat(m[1].replace(",", ".")), z = parseFloat(m[2].replace(",", "."));
+    if (m[1].length <= 3 && m[2].length <= 3) { x *= 100; z *= 100; }
+    if (x > D.size || z > D.size) return null;
+    return { x, z };
+  }
+
+  function searchResults(q) {
+    const box = $("#search-results");
+    box.innerHTML = "";
+    const n = norm(q);
+    if (!n) { box.classList.remove("on"); return []; }
+    const out = [];
+    const c = parseCoords(q);
+    if (c) out.push({ label: `Перейти к ${fmtPos(c.x, c.z)}`, kind: `X ${Math.round(c.x)} · Y ${Math.round(c.z)}`, x: c.x, z: c.z, zoom: baseZoom(D) - 0.5, pulse: true });
+    const hits = D.places.filter((p) => norm(p.name).includes(n) || norm(p.aka || "").includes(n))
+      .sort((a, b) => (norm(a.name).startsWith(n) || norm(a.aka || "").startsWith(n) ? 0 : 1) - (norm(b.name).startsWith(n) || norm(b.aka || "").startsWith(n) ? 0 : 1) || a.name.localeCompare(b.name, "ru"));
+    for (const p of hits.slice(0, 12)) {
+      out.push({ label: p.name, kind: PLACE_TYPES[p.type] || p.type, x: p.x, z: p.z, zoom: p.type === "Capital" ? 4 : p.type === "City" ? 4.5 : 5 });
+    }
+    for (const m of marks.filter((m) => norm(m.name || "").includes(n)).slice(0, 6)) {
+      out.push({ label: `${m.icon} ${m.name}`, kind: "моя метка", x: m.x, z: m.z, zoom: 5 });
+    }
+    if (!out.length) box.append(el("div", "", '<small>Ничего не найдено</small>'));
+    out.forEach((r, i) => {
+      const d = el("div", i === 0 ? "sel" : "", `<span>${esc(r.label)}</span><small>${esc(r.kind)}</small>`);
+      d.addEventListener("mousedown", (e) => { e.preventDefault(); goTo(r); });
+      box.append(d);
+    });
+    box.classList.add("on");
+    return out;
+  }
+
+  let found = [];
+  function goTo(r) {
+    map.flyTo(toLL(r.x, r.z), Math.max(map.getZoom(), r.zoom), { duration: 0.8 });
+    const p = L.marker(toLL(r.x, r.z), { icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<div class="pulse"></div>' }), interactive: false }).addTo(map);
+    setTimeout(() => map && map.hasLayer(p) && map.removeLayer(p), 4200);
+    $("#search-results").classList.remove("on");
+    $("#search").blur();
+  }
+
+  // ---------- метки ----------
+  const marksKey = () => `dzmap.marks.${D.key}`;
+  function loadMarks() {
+    marks = store.get(marksKey(), []);
+    drawMarks();
+  }
+  function saveMarks() { store.set(marksKey(), marks); drawMarks(); }
+  function shareMark(m) { if (window.DZMarks) DZMarks.publish(D.key, m).catch(() => {}); }
+  function unshareMark(id) { if (window.DZMarks) DZMarks.remove(D.key, id).catch(() => {}); }
+  function sharedMarks() { return window.DZMarks ? DZMarks.shared(D.key) : []; }
+
+  function drawMarks() {
+    markLayer.clearLayers();
+    for (const m of marks) {
+      const mk = L.marker(toLL(m.x, m.z), {
+        draggable: true, keyboard: false,
+        icon: L.divIcon({
+          className: "", iconSize: [0, 0],
+          html: `<div class="pin" style="background:${m.color}"><span>${m.icon}</span></div>${m.name ? `<div class="pin-label">${esc(m.name)}</div>` : ""}`,
+        }),
+      }).addTo(markLayer);
+      mk.bindTooltip(`${esc(m.name || "Метка")}${m.note ? `<br><small>${esc(m.note)}</small>` : ""}<br><small>${fmtPos(m.x, m.z)}</small>`, { direction: "top", offset: [0, -36] });
+      mk.on("click", () => editMark(m));
+      mk.on("dragend", () => {
+        const ll = mk.getLatLng();
+        m.x = Math.round(ll.lng); m.z = Math.round(ll.lat);
+        saveMarks();
+        shareMark(m);
+      });
+    }
+    const others = sharedMarks();
+    for (const m of others) {
+      const title = (m.name || "Метка") + " · " + m.owner;
+      const mk = L.marker(toLL(m.x, m.z), {
+        draggable: false, keyboard: false,
+        icon: L.divIcon({
+          className: "", iconSize: [0, 0],
+          html: `<div class="pin shared" style="background:${m.color || "#ff7a2f"}"><span>${esc(m.icon || "⭐")}</span></div><div class="pin-label">${esc(title)}</div>`,
+        }),
+      }).addTo(markLayer);
+      mk.bindTooltip(`${esc(title)}${m.note ? `<br><small>${esc(m.note)}</small>` : ""}<br><small>${fmtPos(m.x, m.z)}</small>`, { direction: "top", offset: [0, -36] });
+      mk.on("click", () => goTo({ x: m.x, z: m.z, zoom: 5 }));
+    }
+    const list = $("#mark-list");
+    list.innerHTML = "";
+    if (!marks.length && !others.length) list.append(el("div", "empty", "Меток пока нет. Правый клик по карте → «Поставить метку»."));
+    for (const m of marks) {
+      const row = el("div", "", `<span class="ico" style="background:${m.color}">${m.icon}</span><span class="t"><b>${esc(m.name || "Метка")}</b><small>${fmtPos(m.x, m.z)}${m.note ? " · " + esc(m.note) : ""}</small></span>`);
+      const e = el("button", "icon", "✎");
+      e.title = "Изменить";
+      e.addEventListener("click", (ev) => { ev.stopPropagation(); editMark(m); });
+      row.append(e);
+      row.addEventListener("click", () => goTo({ x: m.x, z: m.z, zoom: 5 }));
+      list.append(row);
+    }
+    for (const m of others) {
+      const row = el("div", "shared-mark", `<span class="ico" style="background:${m.color || "#ff7a2f"}">${esc(m.icon || "⭐")}</span><span class="t"><b>${esc(m.name || "Метка")}</b><small>${esc(m.owner)} · ${fmtPos(m.x, m.z)}${m.note ? " · " + esc(m.note) : ""}</small></span>`);
+      row.addEventListener("click", () => goTo({ x: m.x, z: m.z, zoom: 5 }));
+      list.append(row);
+    }
+  }
+
+  let editing = null;
+  function editMark(m, isNew) {
+    editing = { m, isNew };
+    $("#dlg-title").textContent = isNew ? "Новая метка" : "Метка";
+    $("#dlg-name").value = m.name || "";
+    $("#dlg-note").value = m.note || "";
+    $("#dlg-pos").textContent = `Координаты: ${fmtPos(m.x, m.z)}  (X ${Math.round(m.x)}, Y ${Math.round(m.z)})`;
+    $("#dlg-delete").style.display = isNew ? "none" : "";
+    const icons = $("#dlg-icons"), colors = $("#dlg-colors");
+    icons.innerHTML = colors.innerHTML = "";
+    for (const i of ICONS) {
+      const b = el("button", i === m.icon ? "on" : "", i);
+      b.type = "button";
+      b.addEventListener("click", () => { m.icon = i; icons.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); });
+      icons.append(b);
+    }
+    for (const c of COLORS) {
+      const b = el("button", c === m.color ? "on" : "");
+      b.type = "button";
+      b.style.setProperty("--c", c);
+      b.addEventListener("click", () => { m.color = c; colors.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); });
+      colors.append(b);
+    }
+    $("#dlg").hidden = false;
+    setTimeout(() => $("#dlg-name").focus(), 30);
+  }
+
+  function addMark(x, z) {
+    const last = marks[marks.length - 1];
+    const m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), x: Math.round(x), z: Math.round(z), name: "", note: "", icon: last ? last.icon : "⭐", color: last ? last.color : COLORS[0] };
+    editMark(m, true);
+  }
+
+  function closeDlg() { $("#dlg").hidden = true; editing = null; }
+
+  // ---------- линейка ----------
+  const ruler = { on: false, pts: [], line: null, live: null, layer: null };
+  function resetRuler() {
+    if (ruler.layer && map) map.removeLayer(ruler.layer);
+    ruler.on = false; ruler.pts = []; ruler.layer = null; ruler.line = null; ruler.live = null;
+    if (map) { map.getContainer().classList.remove("measuring"); map.doubleClickZoom.enable(); }
+    $("#measure-info").classList.remove("on");
+    $("#ruler-btn").classList.remove("on");
+  }
+  function startRuler(from) {
+    resetRuler();
+    ruler.on = true;
+    ruler.layer = L.layerGroup().addTo(map);
+    ruler.line = L.polyline([], { color: "#ffd23c", weight: 3, dashArray: "8 6" }).addTo(ruler.layer);
+    ruler.live = L.polyline([], { color: "#ffd23c", weight: 2, opacity: 0.6 }).addTo(ruler.layer);
+    map.getContainer().classList.add("measuring");
+    map.doubleClickZoom.disable();
+    $("#ruler-btn").classList.add("on");
+    if (from) addRulerPoint(from);
+    rulerInfo();
+  }
+  function azimuth(a, b) {
+    const deg = (Math.atan2(b.lng - a.lng, b.lat - a.lat) * 180) / Math.PI;
+    return Math.round((deg + 360) % 360);
+  }
+  function addRulerPoint(ll) {
+    const prev = ruler.pts[ruler.pts.length - 1];
+    if (prev && map.latLngToContainerPoint(prev).distanceTo(map.latLngToContainerPoint(ll)) < 5) return;
+    ruler.pts.push(ll);
+    ruler.line.setLatLngs(ruler.pts);
+    L.circleMarker(ll, { radius: 4, color: "#000", weight: 1, fillColor: "#ffd23c", fillOpacity: 1 }).addTo(ruler.layer);
+    if (prev) {
+      const mid = L.latLng((prev.lat + ll.lat) / 2, (prev.lng + ll.lng) / 2);
+      L.tooltip({ permanent: true, direction: "center", className: "m-label" })
+        .setLatLng(mid).setContent(`${fmtDist(map.distance(prev, ll))} · ${azimuth(prev, ll)}°`).addTo(ruler.layer);
+    }
+    rulerInfo();
+  }
+  function rulerTotal() {
+    let t = 0;
+    for (let i = 1; i < ruler.pts.length; i++) t += map.distance(ruler.pts[i - 1], ruler.pts[i]);
+    return t;
+  }
+  function rulerInfo(done) {
+    const info = $("#measure-info");
+    info.classList.add("on");
+    info.textContent = ruler.pts.length < 2
+      ? "Линейка: кликайте по карте. Двойной клик или Esc — закончить."
+      : `Всего ${fmtDist(rulerTotal())} · точек ${ruler.pts.length}${done ? " · R — новая линейка" : " · двойной клик — закончить"}`;
+  }
+  function finishRuler() {
+    if (!ruler.on) return;
+    ruler.on = false;
+    ruler.live.setLatLngs([]);
+    map.getContainer().classList.remove("measuring");
+    setTimeout(() => map.doubleClickZoom.enable(), 300);
+    if (ruler.pts.length < 2) resetRuler(); else rulerInfo(true);
+  }
+
+  function onMapClick(e) {
+    hideMenu();
+    if (ruler.on) addRulerPoint(e.latlng);
+  }
+
+  // ---------- контекстное меню ----------
+  // ---------- навигатор по дорогам ----------
+  const routeLayer = L.layerGroup();
+  let routeState = { pts: [], mode: "car" };
+
+  function setRouteStart(x, z) {
+    routeState.fromMe = false;
+    if (!routeState.pts.length) routeState.pts = [{ x, z }];
+    else routeState.pts[0] = { x, z };
+    rebuildRoute();
+  }
+  function routeFromMe(x, z) {
+    if (!gps.pos) { toast("Сначала включи 📡 Live GPS"); return; }
+    const me = { x: gps.pos[0], z: gps.pos[1] };
+    if (x !== undefined) routeState.pts = [me, { x, z }];
+    else if (routeState.pts.length >= 2) routeState.pts[0] = me;
+    else return;
+    routeState.fromMe = true;
+    gps.routeAt = { x: me.x, z: me.z, t: performance.now() };
+    gps.arrived = false;
+    rebuildRoute();
+  }
+  // Пока едешь — старт маршрута следует за GPS, маршрут пересчитывается
+  function followRouteFromMe() {
+    if (!routeState.fromMe || routeState.pts.length < 2 || !gps.pos) return;
+    const [x, z] = gps.pos;
+    const end = routeState.pts[routeState.pts.length - 1];
+    if (!gps.arrived && Math.hypot(end.x - x, end.z - z) < 30) {
+      gps.arrived = true;
+      toast("🏁 Вы прибыли", 5000);
+    }
+    const last = gps.routeAt, now = performance.now();
+    if (last && Math.hypot(last.x - x, last.z - z) < 12) return;
+    if (last && now - last.t < 1500) return;
+    gps.routeAt = { x, z, t: now };
+    routeState.pts[0] = { x, z };
+    rebuildRoute();
+  }
+  function setRouteEnd(x, z) {
+    if (!routeState.pts.length && gps.pos) return routeFromMe(x, z);
+    if (!routeState.pts.length) { routeState.pts = [{ x, z }]; toast("Укажите точку отправления (ПКМ → Маршрут отсюда)"); }
+    else if (routeState.pts.length === 1) routeState.pts.push({ x, z });
+    else routeState.pts[routeState.pts.length - 1] = { x, z };
+    rebuildRoute();
+  }
+  function addRouteVia(x, z) {
+    if (routeState.pts.length < 2) return setRouteEnd(x, z);
+    routeState.pts.splice(routeState.pts.length - 1, 0, { x, z });
+    rebuildRoute();
+  }
+  function clearRoute() {
+    routeState.pts = [];
+    routeLayer.clearLayers();
+    $("#route-card").hidden = true;
+    if (window.DZ_ROUTER) DZ_ROUTER.saveRoute(D.key, null);
+  }
+  // Список точек маршрута: порядок обхода меняется ↑ ↓, лишние промежуточные точки удаляются ✕
+  function renderRoutePoints() {
+    const box = $("#rt-points");
+    if (!box) return;
+    const P = routeState.pts;
+    if (P.length < 2) { box.innerHTML = ""; return; }
+    const label = (i) => (i === 0 ? "А" : i === P.length - 1 ? "Б" : String(i));
+    box.innerHTML = P.map((p, i) => `<div class="rt-pt">
+        <span class="rt-pt-n">${label(i)}</span>
+        <span class="rt-pt-c">${Math.round(p.x)} ${Math.round(p.z)}</span>
+        <button data-act="up" data-i="${i}" ${i < 2 ? "disabled" : ""} title="Раньше в маршруте">↑</button>
+        <button data-act="down" data-i="${i}" ${i === 0 || i > P.length - 2 ? "disabled" : ""} title="Позже в маршруте">↓</button>
+        <button data-act="del" data-i="${i}" ${i === 0 || i === P.length - 1 ? "disabled" : ""} title="Удалить точку">✕</button>
+      </div>`).join("");
+  }
+  $("#rt-points")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const i = +b.dataset.i, P = routeState.pts;
+    if (b.dataset.act === "up" && i >= 2) [P[i - 1], P[i]] = [P[i], P[i - 1]];
+    else if (b.dataset.act === "down" && i <= P.length - 2 && i >= 1) [P[i], P[i + 1]] = [P[i + 1], P[i]];
+    else if (b.dataset.act === "del" && i >= 1 && i <= P.length - 2) P.splice(i, 1);
+    else return;
+    rebuildRoute();
+  });
+
+  function fmtHudDist(m) {
+    if (m < 1000) return `${Math.round(m)} м`;
+    return `${(m / 1000).toFixed(1).replace(".", ",")} км`;
+  }
+  function routeLegDists(pts) {
+    const R = window.DZ_ROUTER;
+    const cum = [0];
+    let acc = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const leg = R && R.findRoute(D.key, [pts[i], pts[i + 1]], routeState.mode, D.places);
+      acc += leg ? leg.dist : Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
+      cum.push(acc);
+    }
+    return cum;
+  }
+  function renderRouteHud(res) {
+    const hud = $("#route-hud");
+    const wrap = $("#map-wrap");
+    if (!hud) return;
+    const P = routeState.pts;
+    if (!res || P.length < 2) {
+      hud.hidden = true;
+      hud.innerHTML = "";
+      wrap?.classList.remove("route-on");
+      return;
+    }
+    const cum = routeLegDists(P);
+    const total = cum[cum.length - 1] || 1;
+    // Ближайшая ещё не пройденная точка: старт уже позади, следующая — первая цель
+    let next = 1;
+    if (gps.pos) {
+      for (let i = 1; i < P.length; i++) {
+        if (Math.hypot(P[i].x - gps.pos[0], P[i].z - gps.pos[1]) > 40) { next = i; break; }
+        next = i;
+      }
+    }
+    const startLbl = routeState.fromMe ? "Я" : "А";
+    const marks = P.map((p, i) => {
+      const pct = (cum[i] / total) * 100;
+      const lbl = i === 0 ? startLbl : `${String(i).padStart(2, "0")} · ${fmtHudDist(cum[i])}`;
+      const cls = i < next ? "done" : i === next ? "next" : "";
+      return `<div class="rh-pt ${cls}" style="left:calc(28px + (100% - 56px) * ${pct / 100})"><i></i><span>${lbl}</span></div>`;
+    }).join("");
+    const fill = Math.max(0, Math.min(100, (cum[next] / total) * 100));
+    hud.innerHTML =
+      `<div class="rh-side"><div class="rh-kicker"><i></i>МАРШРУТ</div><div class="rh-now">Точка ${next}</div></div>` +
+      `<div class="rh-track"><div class="rh-line"><b style="width:${fill}%"></b></div>${marks}</div>`;
+    hud.hidden = false;
+    wrap?.classList.add("route-on");
+  }
+
+  function rebuildRoute() {
+    if (map && !map.hasLayer(routeLayer)) routeLayer.addTo(map);
+    routeLayer.clearLayers();
+    const R = window.DZ_ROUTER;
+    if (!R || !routeState.pts.length) { $("#route-card").hidden = true; renderRouteHud(null); return; }
+    R.saveRoute(D.key, routeState);
+    // Маркеры А, промежуточные, Б (перетаскиваемые)
+    routeState.pts.forEach((pt, idx) => {
+      const isA = idx === 0, isB = idx === routeState.pts.length - 1 && routeState.pts.length > 1;
+      if (isA && routeState.fromMe && gps.on) return; // старт = голубая GPS-метка
+      const cls = isA ? "a" : isB ? "b" : "v";
+      const lbl = isA ? "А" : isB ? "Б" : String(idx);
+      const mk = L.marker([pt.z, pt.x], {
+        draggable: true,
+        icon: L.divIcon({ className: "", html: `<div class="rt-pin ${cls}">${lbl}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }),
+      }).addTo(routeLayer);
+      mk.on("dragend", () => {
+        const ll = mk.getLatLng();
+        routeState.pts[idx] = { x: ll.lng, z: ll.lat };
+        if (idx === 0) routeState.fromMe = false;
+        rebuildRoute();
+      });
+    });
+
+    $("#rt-car").classList.toggle("on", routeState.mode === "car");
+    $("#rt-foot").classList.toggle("on", routeState.mode === "foot");
+    $("#rt-me").classList.toggle("on", !!routeState.fromMe);
+    const card = $("#route-card");
+    card.hidden = false;
+    renderRoutePoints();
+
+    if (routeState.pts.length < 2) {
+      $("#rt-summary").innerHTML = "Точка <b>А</b> выбрана.<small>ПКМ по карте → «Маршрут сюда»</small>";
+      $("#rt-steps").innerHTML = "";
+      $("#rt-steps").hidden = true;
+      renderRouteHud(null);
+      return;
+    }
+    const res = R.findRoute(D.key, routeState.pts, routeState.mode, D.places);
+    if (!res) {
+      $("#rt-summary").innerHTML = "Для этой карты дорожный граф не собран.";
+      $("#rt-steps").innerHTML = "";
+      renderRouteHud(null);
+      return;
+    }
+    renderRouteHud(res);
+    // Рисуем подложку и цветные сегменты
+    const allLL = res.pts.map((p) => [p.z, p.x]);
+    L.polyline(allLL, { color: "#000", weight: 7, opacity: 0.55 }).addTo(routeLayer);
+    for (const seg of res.segs) {
+      const ll = seg.pts.map((p) => [p[1], p[0]]);
+      L.polyline(ll, {
+        color: R.CLS_COLOR[seg.cls] || "#38bdf8",
+        weight: seg.cls === 0 ? 3 : 4.5,
+        opacity: 0.95,
+        dashArray: seg.cls === 0 ? "6 6" : null,
+      }).addTo(routeLayer);
+    }
+    $("#rt-summary").innerHTML =
+      `<b>${R.fmtDist(res.dist)}</b> · 🚗 ${R.fmtTime(res.eta.car)}` +
+      `<small>🏃 бег ${R.fmtTime(res.eta.run)} · 🚶 шаг ${R.fmtTime(res.eta.walk)}</small>`;
+    const st = $("#rt-steps");
+    st.innerHTML = "";
+    for (const mv of res.maneuvers) {
+      const row = el("div", "", `<span class="rt-dir">${mv.dir}</span><span>${esc(mv.text)}</span><span class="rt-d">${R.fmtDist(mv.dist)}</span>`);
+      row.addEventListener("click", () => map.panTo([mv.z, mv.x]));
+      st.append(row);
+    }
+  }
+  $("#rt-car").addEventListener("click", () => { routeState.mode = "car"; rebuildRoute(); });
+  $("#rt-foot").addEventListener("click", () => { routeState.mode = "foot"; rebuildRoute(); });
+  $("#rt-swap").addEventListener("click", () => { if (routeState.pts.length >= 2) { routeState.fromMe = false; routeState.pts.reverse(); rebuildRoute(); } });
+  $("#rt-me").addEventListener("click", () => {
+    if (routeState.fromMe) { routeState.fromMe = false; rebuildRoute(); }
+    else routeFromMe();
+  });
+  $("#rt-clear").addEventListener("click", clearRoute);
+  $("#rt-steps-toggle").addEventListener("click", () => {
+    const st = $("#rt-steps");
+    st.hidden = !st.hidden;
+    $("#rt-steps-toggle").textContent = st.hidden ? "Показать манёвры ▾" : "Скрыть манёвры ▴";
+  });
+  setTimeout(() => {
+    const saved = window.DZ_ROUTER && DZ_ROUTER.loadSaved(D.key);
+    if (saved && saved.pts && saved.pts.length) { routeState = saved; rebuildRoute(); }
+  }, 50);
+
+  function openMenu(e) {
+    const ll = e.latlng, x = ll.lng, z = ll.lat;
+    if (x < 0 || z < 0 || x > D.size || z > D.size) return;
+    const m = $("#ctx");
+    m.innerHTML = "";
+    const item = (text, fn, cls) => {
+      const d = el("div", cls || "", text);
+      if (fn) d.addEventListener("click", () => { hideMenu(); fn(); });
+      m.append(d);
+    };
+    if (gps.pos) item("📡 Маршрут от меня сюда", () => routeFromMe(x, z));
+    item(`X ${pad(x, 5)}  Y ${pad(z, 5)}  ·  ${fmtPos(x, z)}`, null, "head");
+    item("🚩 Маршрут отсюда", () => setRouteStart(x, z));
+    item("🏁 Маршрут сюда", () => setRouteEnd(x, z));
+    if (routeState.pts.length >= 2) item("➕ Через эту точку", () => addRouteVia(x, z));
+    item("📍 Поставить метку", () => addMark(x, z));
+    item("🌐 3D-вид с этого места", () => { location.href = `3d.html?map=${D.key}#${Math.round(x)},${Math.round(z)}`; });
+    item("📏 Измерить отсюда", () => startRuler(ll));
+    if (ruler.on) item("✔ Закончить измерение", finishRuler);
+    else if (ruler.pts.length) item("✖ Убрать линейку", resetRuler);
+    item("📋 Копировать координаты", () => copy(fmtPos(x, z)));
+    item("📋 Копировать в метрах", () => copy(`${Math.round(x)} ${Math.round(z)}`));
+    item("🎯 Центр сюда", () => map.panTo(ll));
+    const ev = e.originalEvent;
+    m.classList.add("on");
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.min(ev.clientX, innerWidth - w - 6) + "px";
+    m.style.top = Math.min(ev.clientY, innerHeight - h - 6) + "px";
+  }
+  function hideMenu() { $("#ctx").classList.remove("on"); }
+
+  function copy(text) {
+    const done = () => toast("Скопировано: " + text);
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+    } else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    const t = el("textarea");
+    t.value = text;
+    document.body.append(t);
+    t.select();
+    try { document.execCommand("copy"); done(); } catch { toast(text); }
+    t.remove();
+  }
+
+  let toastTimer = 0;
+  function toast(text, ms = 2200) {
+    const t = $("#toast");
+    t.textContent = text;
+    t.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("on"), ms);
+  }
+
+  // ---------- адрес страницы ----------
+  function saveHash() {
+    if (!map) return;
+    const c = map.getCenter();
+    history.replaceState(null, "", `#${D.key}/${map.getZoom()}/${Math.round(c.lng)}/${Math.round(c.lat)}`);
+  }
+  function readHash() {
+    const m = location.hash.match(/^#(\w+)\/([\d.]+)\/(\d+)\/(\d+)/);
+    return m ? { key: m[1], view: { zoom: +m[2], x: +m[3], z: +m[4] } } : null;
+  }
+
+  // ---------- кнопки и клавиши ----------
+  function wire() {
+    const sel = $("#map-select");
+    for (const m of maps) sel.append(new Option(m.title, m.key));
+    sel.addEventListener("change", () => openMap(sel.value));
+
+    document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+    document.querySelectorAll("#base-select button").forEach((b) => b.addEventListener("click", () => setBase(b.dataset.base)));
+    $("#open-3d").addEventListener("click", () => {
+      const c = map.getCenter();
+      location.href = `3d.html?map=${D.key}#${Math.round(c.lng)},${Math.round(c.lat)}`;
+    });
+    $("#opt-places").addEventListener("change", () => flip("places"));
+    $("#opt-grid").addEventListener("change", () => flip("grid"));
+    $("#opt-tiers").addEventListener("change", () => flip("tiers"));
+    $("#tiers-opacity").addEventListener("input", (e) => {
+      UI.tiersOpacity = +e.target.value;
+      tiersLayer.setOpacity(UI.tiersOpacity / 100);
+      saveUI();
+    });
+    $("#loot-all").addEventListener("click", () => {
+      UI.usages = [...new Set(D.lootProtos.flatMap((p) => p.usage))];
+      saveUI(); buildSideLists(); refreshLoot();
+    });
+    $("#loot-none").addEventListener("click", () => { UI.usages = []; saveUI(); buildSideLists(); refreshLoot(); });
+
+    const s = $("#search");
+    s.addEventListener("input", () => { found = searchResults(s.value); });
+    s.addEventListener("focus", () => { if (s.value) found = searchResults(s.value); });
+    s.addEventListener("blur", () => setTimeout(() => $("#search-results").classList.remove("on"), 150));
+    s.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && found.length) goTo(found[0]);
+      if (e.key === "Escape") { s.value = ""; $("#search-results").classList.remove("on"); s.blur(); }
+    });
+
+    $("#mark-center").addEventListener("click", () => { const c = map.getCenter(); addMark(c.lng, c.lat); });
+    $("#ruler-btn").addEventListener("click", () => (ruler.on || ruler.pts.length ? resetRuler() : startRuler()));
+    $("#mark-export").addEventListener("click", exportMarks);
+    $("#mark-import").addEventListener("change", importMarks);
+    $("#mark-clear").addEventListener("click", () => {
+      if (marks.length && confirm(`Удалить все метки на карте ${D.title} (${marks.length})?`)) {
+        marks = [];
+        saveMarks();
+        if (window.DZMarks) DZMarks.clear(D.key).catch(() => {});
+      }
+    });
+
+    $("#dlg-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!editing) return;
+      const { m, isNew } = editing;
+      m.name = $("#dlg-name").value.trim();
+      m.note = $("#dlg-note").value.trim();
+      if (isNew) marks.push(m);
+      saveMarks();
+      shareMark(m);
+      closeDlg();
+    });
+    $("#dlg-cancel").addEventListener("click", () => { closeDlg(); drawMarks(); });
+    $("#dlg-delete").addEventListener("click", () => {
+      if (!editing) return;
+      const gone = editing.m;
+      marks = marks.filter((x) => x !== gone);
+      saveMarks();
+      if (gone && gone.id) unshareMark(gone.id);
+      closeDlg();
+    });
+    $("#dlg").addEventListener("mousedown", (e) => { if (e.target.id === "dlg") { closeDlg(); drawMarks(); } });
+
+    $("#hide-side").addEventListener("click", () => toggleSide(false));
+    $("#show-side").addEventListener("click", () => toggleSide(true));
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#ctx")) hideMenu();
+      const a = e.target.closest("a[data-mark]");
+      if (a) {
+        e.preventDefault();
+        const [x, z] = a.dataset.mark.split(",").map(Number);
+        map.closePopup();
+        addMark(x, z);
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (!$("#dlg").hidden) { if (e.key === "Escape") { closeDlg(); drawMarks(); } return; }
+      if (e.target.matches("input, textarea, select")) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const k = e.key.toLowerCase();
+      const act = {
+        escape: () => { hideMenu(); if (ruler.on) finishRuler(); else if (ruler.pts.length) resetRuler(); },
+        r: () => (ruler.on ? finishRuler() : startRuler()), к: () => (ruler.on ? finishRuler() : startRuler()),
+        g: () => flip("grid"), п: () => flip("grid"),
+        t: () => flip("tiers"), е: () => flip("tiers"),
+        l: () => flip("places"), д: () => flip("places"),
+        b: cycleBase, и: cycleBase,
+        m: () => { const c = map.getCenter(); addMark(c.lng, c.lat); }, ь: () => { const c = map.getCenter(); addMark(c.lng, c.lat); },
+        f: fullscreen, а: fullscreen,
+        tab: () => toggleSide(!UI.side),
+        "/": () => $("#search").focus(), ".": () => $("#search").focus(),
+      }[k];
+      if (act) { e.preventDefault(); act(); }
+    });
+    window.addEventListener("resize", () => map && map.invalidateSize());
+  }
+
+  function setTab(t) {
+    UI.tab = t; saveUI();
+    document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+    document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + t));
+  }
+  function toggleSide(on) {
+    UI.side = on; saveUI();
+    $("#app").classList.toggle("no-side", !on);
+    if (map) setTimeout(() => { map.invalidateSize(); updateRulers(); }, 0);
+  }
+  function fullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+
+  function exportMarks() {
+    const blob = new Blob([JSON.stringify({ map: D.key, marks }, null, 2)], { type: "application/json" });
+    const a = el("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `dayz-metki-${D.key}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function importMarks(e) {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    f.text().then((t) => {
+      const data = JSON.parse(t);
+      const list = Array.isArray(data) ? data : data.marks;
+      if (!Array.isArray(list)) throw new Error("нет списка меток");
+      const ids = new Set(marks.map((m) => m.id));
+      let n = 0;
+      for (const m of list) {
+        if (typeof m.x !== "number" || typeof m.z !== "number") continue;
+        const id = m.id || Date.now().toString(36) + n;
+        if (ids.has(id)) continue;
+        const added = { id, x: m.x, z: m.z, name: String(m.name || ""), note: String(m.note || ""), icon: m.icon || "⭐", color: m.color || COLORS[0] };
+        marks.push(added);
+        shareMark(added);
+        n++;
+      }
+      saveMarks();
+      toast(`Загружено меток: ${n}`);
+    }).catch((err) => toast("Не удалось загрузить: " + err.message));
+  }
+
+  // ---------- карта сервера, на котором вы играете (пишет tools\detect.ps1 при запуске через .bat) ----------
+  const MOD_MAPS = { deerisle: "Deer Isle", pripyat: "Pripyat", namalsk: "Namalsk", nasdara: "Nasdara",
+    newhorizons: "New Horizons", areadecay: "Area Decay", counterdayz: "Counter DayZ" };
+  function detected() {
+    const d = window.DZ_DETECTED;
+    if (!d || !d.at || Date.now() - d.at > 3 * 60 * 1000) return null;
+    const who = d.title ? d.title : d.host ? `Сервер ${d.host}` : "Одиночная игра";
+    const when = d.running ? "" : " (последняя игра)";
+    if (d.key && window.DZ_DATA[d.key]) {
+      return { ok: true, key: d.key, text: `${who}${when} — открыта карта ${window.DZ_DATA[d.key].title}` };
+    }
+    if (d.map) return { ok: false, text: `${who}${when}: карта ${MOD_MAPS[d.map] || d.map} ещё не собрана — запустите «Добавить карту.bat» (после захода на сервер, чтобы мод карты скачался)` };
+    if (d.host) return { ok: false, text: `${who}${when}: карта сервера неизвестна — выберите её вручную` };
+    return null;
+  }
+
+  // ---------- Live GPS (из tools/live_tracker.py) ----------
+  const GPS_URL = "http://127.0.0.1:28765/pos";
+  const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, marker: null, pos: null, errShown: false, routeAt: null, arrived: false };
+
+  function setMapRotation(deg) {
+    const el = $("#map");
+    if (!el) return;
+    if (!gps.rot || !gps.on) {
+      el.classList.remove("nav-rot");
+      el.style.removeProperty("--map-rot");
+      return;
+    }
+    gps.rotAngle = deg;
+    el.classList.add("nav-rot");
+    el.style.setProperty("--map-rot", `${deg.toFixed(2)}deg`);
+  }
+
+  // Плавная анимация на каждом кадре: позиция, камера, стрелка и поворот карты догоняют данные трекера
+  function gpsAnimate(ts) {
+    gps.raf = 0;
+    if (!gps.on || !gps.target || !map) return;
+    const dt = Math.min(0.1, (ts - (gps.lastTs || ts)) / 1000);
+    gps.lastTs = ts;
+    if (!gps.disp || Math.hypot(gps.target[0] - gps.disp[0], gps.target[1] - gps.disp[1]) > 120) {
+      gps.disp = gps.target.slice();
+    } else {
+      const k = 1 - Math.exp(-dt / 0.4);
+      gps.disp[0] += (gps.target[0] - gps.disp[0]) * k;
+      gps.disp[1] += (gps.target[1] - gps.disp[1]) * k;
+    }
+    const ll = L.latLng(gps.disp[1], gps.disp[0]);
+    if (gps.marker) gps.marker.setLatLng(ll);
+    if (gps.follow) map.setView(ll, map.getZoom(), { animate: false });
+
+    if (typeof gps.heading === "number") {
+      if (typeof gps.dispHeading !== "number") gps.dispHeading = gps.heading;
+      const dh = ((gps.heading - gps.dispHeading + 540) % 360) - 180;
+      gps.dispHeading += dh * (1 - Math.exp(-dt / 0.9));
+      const arrow = gps.marker && gps.marker.getElement() && gps.marker.getElement().querySelector(".gps-arrow");
+      if (arrow) { arrow.style.display = ""; arrow.style.transform = `rotate(${gps.dispHeading.toFixed(1)}deg)`; }
+      if (gps.rot) setMapRotation(gps.dispHeading);
+    }
+    gps.raf = requestAnimationFrame(gpsAnimate);
+  }
+
+  function updateGpsUi() {
+    const b = $("#gps-toggle"), f = $("#gps-follow"), r = $("#gps-rot");
+    if (b) { b.classList.toggle("on", gps.on); b.textContent = gps.on ? "📡 GPS вкл" : "📡 Live GPS"; }
+    if (f) { f.style.display = gps.on ? "" : "none"; f.classList.toggle("on", gps.follow); }
+    if (r) { r.style.display = gps.on ? "" : "none"; r.classList.toggle("on", gps.rot); }
+  }
+
+  async function pollGps() {
+    if (!gps.on) return;
+    try {
+      const r = await fetch(GPS_URL, { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      gps.errShown = false;
+      if (d.ok && typeof d.x === "number" && typeof d.z === "number") {
+        gps.pos = [d.x, d.z];
+        gps.heading = typeof d.heading === "number" ? d.heading : null;
+        gps.target = [d.x, d.z];
+        if (!gps.marker || !map.hasLayer(gps.marker)) {
+          const html = `<div class="gps-pin"><div class="gps-ring"></div><div class="gps-arrow" style="display:none"></div><div class="gps-dot"></div></div>`;
+          const ic = L.divIcon({ className: "", html, iconSize: [22, 22], iconAnchor: [11, 11] });
+          if (gps.marker) gps.marker.remove();
+          gps.marker = L.marker(L.latLng(d.z, d.x), { icon: ic, zIndexOffset: 2000, interactive: false }).addTo(map);
+        }
+        if (!gps.raf) gps.raf = requestAnimationFrame(gpsAnimate);
+        followRouteFromMe();
+      }
+    } catch {
+      if (!gps.errShown) {
+        gps.errShown = true;
+        toast("Live GPS не отвечает — нажми 📡 Live GPS ещё раз", 4500);
+      }
+    }
+  }
+
+  const GPS_KEY = "dzmap.gps";
+  function saveGpsPref() {
+    try { localStorage.setItem(GPS_KEY, JSON.stringify({ on: gps.on, follow: gps.follow, rot: gps.rot })); } catch {}
+  }
+
+  function toggleGps() {
+    gps.on = !gps.on;
+    gps.errShown = false;
+    if (gps.on) {
+      fetch("/api/gps/start", { cache: "no-store" }).catch(() => {});
+      pollGps();
+      gps.timer = setInterval(pollGps, 350);
+    } else {
+      fetch("/api/gps/stop", { cache: "no-store" }).catch(() => {});
+      clearInterval(gps.timer); gps.timer = null;
+      if (gps.marker) { gps.marker.remove(); gps.marker = null; }
+      if (gps.raf) { cancelAnimationFrame(gps.raf); gps.raf = 0; }
+      gps.pos = gps.target = gps.disp = null;
+      gps.dispHeading = null;
+      setMapRotation(0);
+    }
+    updateGpsUi();
+    saveGpsPref();
+    if (routeState.fromMe) rebuildRoute();
+  }
+
+  $("#gps-toggle")?.addEventListener("click", toggleGps);
+  $("#gps-follow")?.addEventListener("click", () => {
+    gps.follow = !gps.follow;
+    updateGpsUi();
+    saveGpsPref();
+    if (gps.follow && gps.pos) map.panTo([gps.pos[1], gps.pos[0]]);
+  });
+  $("#gps-rot")?.addEventListener("click", () => {
+    gps.rot = !gps.rot;
+    if (gps.rot) gps.follow = true;
+    updateGpsUi();
+    saveGpsPref();
+    setMapRotation(typeof gps.dispHeading === "number" ? gps.dispHeading : 0);
+  });
+
+  // Горячие клавиши из приложения DayZavrPrices (Num 1/2/3, Num +/- — настраиваются в «Клавиши»)
+  setInterval(async () => {
+    try {
+      const r = await fetch("/api/cmds", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      for (const c of (d.cmds || [])) {
+        if (c === "map_gps") toggleGps();
+        else if (c === "map_follow") $("#gps-follow")?.click();
+        else if (c === "map_rot") $("#gps-rot")?.click();
+        else if (c === "map_side") toggleSide(!UI.side);
+        else if (c === "map_zin" && map) map.zoomIn();
+        else if (c === "map_zout" && map) map.zoomOut();
+      }
+    } catch {}
+  }, 200);
+
+  // Восстановление Live GPS после обновления страницы
+  try {
+    const gp = JSON.parse(localStorage.getItem(GPS_KEY) || "null");
+    if (gp) {
+      if (typeof gp.follow === "boolean") gps.follow = gp.follow;
+      if (typeof gp.rot === "boolean") gps.rot = gp.rot;
+      if (gp.on) setTimeout(toggleGps, 200);
+    }
+  } catch {}
+
+  // ---------- друзья: обмен координатами через Google-таблицу (вкладка CORD) ----------
+  const DEFAULT_SHEET_URL = "https://script.google.com/macros/s/AKfycbwajvOF4DD0xLyCGlLMEnQVvjFVxOGPWPcY7LuW316L7VkFJMLo6hO2iz7127U3Km2R8w/exec";
+  const peer = {
+    on: false, timer: null, busy: false, layer: null,
+    others: new Map(), // имя -> { x, z, h, age }
+  };
+  const peerName = () => {
+    const v = (($("#peer-name") && $("#peer-name").value) || "").trim();
+    if (v) localStorage.setItem("dzmap.name", v);
+    return v || localStorage.getItem("dzmap.name") || "Игрок";
+  };
+  const peerUrl = () => {
+    const v = (($("#peer-url") && $("#peer-url").value) || "").trim();
+    if (v) localStorage.setItem("dzmap.sheet_url", v);
+    return v || localStorage.getItem("dzmap.sheet_url") || DEFAULT_SHEET_URL;
+  };
+  const peerStatus = (t) => { const el = $("#peer-status"); if (el) el.textContent = t; };
+  function updatePeerMarkers() {
+    if (!map) return;
+    if (!peer.layer) peer.layer = L.layerGroup();
+    if (!map.hasLayer(peer.layer)) peer.layer.addTo(map);
+    peer.layer.clearLayers();
+    for (const [name, p] of peer.others) {
+      const html = `<div class="peer-pin"><div class="peer-dot"></div><div class="peer-name">${esc(name)}</div></div>`;
+      L.marker(L.latLng(p.z, p.x), {
+        icon: L.divIcon({ className: "", html, iconSize: [0, 0] }),
+        interactive: false, zIndexOffset: 1900,
+      }).addTo(peer.layer);
+    }
+  }
+  async function syncPeers() {
+    if (!peer.on || peer.busy) return;
+    const url = peerUrl();
+    if (!url) { peerStatus("Вставь ссылку Apps Script."); return; }
+    peer.busy = true;
+    try {
+      const me = peerName();
+      const qs = new URLSearchParams();
+      if (gps.pos) {
+        qs.set("n", me);
+        qs.set("x", Math.round(gps.pos[0]));
+        qs.set("z", Math.round(gps.pos[1]));
+        if (typeof gps.heading === "number") qs.set("h", Math.round(gps.heading));
+      } else {
+        peerStatus("Нет своей позиции — включи 📡 Live GPS. Друзей смотрим, но свою точку не отправляем.");
+      }
+      const sep = url.includes("?") ? "&" : "?";
+      const r = await fetch(url + sep + qs.toString(), { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status + " (проверь доступ «Все» в развертывании)");
+      const text = await r.text();
+      let d;
+      try { d = JSON.parse(text); }
+      catch { throw new Error("ответ не JSON — ссылка ведёт на страницу входа, а не на скрипт (доступ «Все»?)"); }
+      peer.others.clear();
+      const list = Array.isArray(d.players) ? d.players : [];
+      for (const p of list) {
+        if (!p || !p.n || p.n === me) continue;
+        if (typeof p.x !== "number" || typeof p.z !== "number") continue;
+        peer.others.set(p.n, p);
+      }
+      updatePeerMarkers();
+      const cnt = peer.others.size;
+      peerStatus(cnt ? `Подключено ✔ Друзей на карте: ${cnt}` : "Подключено ✔ Других игроков пока нет");
+    } catch (e) {
+      peerStatus("Ошибка связи с таблицей: " + e.message);
+    } finally {
+      peer.busy = false;
+    }
+  }
+  function setPeerOn(on) {
+    peer.on = !!on;
+    localStorage.setItem("dzmap.peer_on", peer.on ? "1" : "0");
+    const btn = $("#peer-sync");
+    if (btn) btn.textContent = peer.on ? "Выключить обмен" : "Включить обмен";
+    if (peer.timer) { clearInterval(peer.timer); peer.timer = null; }
+    if (peer.on) {
+      syncPeers();
+      peer.timer = setInterval(syncPeers, 2500);
+      if (D && window.DZMarks) {
+        DZMarks.start(D.key);
+        DZMarks.publishAll(D.key, marks).catch(() => {});
+      }
+      if (map) drawMarks();
+    } else {
+      peer.others.clear();
+      updatePeerMarkers();
+      if (D && window.DZMarks) DZMarks.start(D.key);
+      if (map) drawMarks();
+      peerStatus("Обмен выключен.");
+    }
+  }
+  if ($("#peer-name")) {
+    $("#peer-name").value = localStorage.getItem("dzmap.name") || "";
+    $("#peer-name").addEventListener("input", (e) => localStorage.setItem("dzmap.name", e.target.value.trim()));
+  }
+  if ($("#peer-url")) {
+    $("#peer-url").value = localStorage.getItem("dzmap.sheet_url") || DEFAULT_SHEET_URL;
+    $("#peer-url").addEventListener("input", (e) => localStorage.setItem("dzmap.sheet_url", e.target.value.trim()));
+  }
+  $("#peer-toggle")?.addEventListener("click", () => { const b = $("#peer-box"); b.hidden = !b.hidden; });
+  $("#peer-sync")?.addEventListener("click", () => setPeerOn(!peer.on));
+  if (window.DZMarks) DZMarks.onChange(() => { if (map) drawMarks(); });
+  if (localStorage.getItem("dzmap.peer_on") === "1") setPeerOn(true);
+
+  // ---------- верхние вкладки: Карта / Цены товаров ----------
+  const pv = { items: null, sort: "sell", dir: -1 };
+  const parseSlots = (sz) => {
+    const m = String(sz || "").match(/(\d+)\s*[xх×]\s*(\d+)/i);
+    return m ? Math.max(1, Number(m[1]) * Number(m[2])) : 0;
+  };
+  const fmtRub = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("ru-RU") + " ₽" : "—");
+  async function loadPricesView() {
+    if (pv.items !== null) return;
+    try {
+      const r = await fetch("/api/prices", { cache: "no-store" });
+      const arr = await r.json();
+      pv.items = (Array.isArray(arr) ? arr : []).map((it) => {
+        const slots = parseSlots(it.size);
+        const sell = typeof it.sell === "number" ? it.sell : null;
+        const buy = typeof it.buy === "number" ? it.buy : null;
+        const perSlot = sell !== null && slots > 0 ? Math.round(sell / slots) : null;
+        return {
+          name: String(it.name || ""),
+          trader: String(it.trader || ""),
+          size: String(it.size || ""),
+          slots, buy, sell, perSlot,
+          note: [it.cap ? `лимит ${it.cap}` : "", it.note || ""].filter(Boolean).join(" · "),
+        };
+      });
+      const sel = $("#pv-trader");
+      if (sel) {
+        const traders = [...new Set(pv.items.map((x) => x.trader).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"));
+        for (const t of traders) {
+          const o = document.createElement("option");
+          o.value = t; o.textContent = t;
+          sel.appendChild(o);
+        }
+      }
+      renderPricesView();
+    } catch (e) {
+      const tb = $("#pv-body");
+      if (tb) tb.innerHTML = `<tr><td colspan="7" class="pv-note">Не удалось загрузить цены: ${esc(e.message)}</td></tr>`;
+    }
+  }
+  function renderPricesView() {
+    if (!pv.items) return;
+    const q = ($("#pv-q")?.value || "").trim().toLowerCase();
+    const tr = $("#pv-trader")?.value || "";
+    const list = pv.items.filter((it) => {
+      if (tr && it.trader !== tr) return false;
+      if (!q) return true;
+      return it.name.toLowerCase().includes(q) || it.trader.toLowerCase().includes(q) || it.note.toLowerCase().includes(q);
+    });
+    const k = pv.sort, d = pv.dir;
+    list.sort((a, b) => {
+      const av = a[k], bv = b[k];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === "number" && typeof bv === "number") return (av - bv) * d;
+      return String(av).localeCompare(String(bv), "ru") * d;
+    });
+    document.querySelectorAll(".pv-tbl thead th").forEach((th) => {
+      const base = th.dataset.label || (th.dataset.label = th.textContent);
+      th.textContent = th.dataset.sort === k ? `${base} ${d > 0 ? "▲" : "▼"}` : base;
+    });
+    const cnt = $("#pv-count");
+    if (cnt) cnt.textContent = `Найдено: ${list.length} из ${pv.items.length}`;
+    const tb = $("#pv-body");
+    if (!tb) return;
+    tb.innerHTML = list.map((it) =>
+      `<tr><td>${esc(it.name)}</td><td>${esc(it.trader)}</td><td>${esc(it.size || "—")}</td>` +
+      `<td class="num pv-buy">${fmtRub(it.buy)}</td><td class="num pv-sell">${fmtRub(it.sell)}</td>` +
+      `<td class="num">${fmtRub(it.perSlot)}</td><td class="pv-note">${esc(it.note)}</td></tr>`
+    ).join("");
+  }
+  document.querySelectorAll("#top-tabs .tt").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const v = btn.dataset.view;
+      document.querySelectorAll("#top-tabs .tt").forEach((b) => b.classList.toggle("on", b === btn));
+      $("#app").style.display = v === "map" ? "" : "none";
+      $("#prices-view").hidden = v !== "prices";
+      $("#settings-view").hidden = v !== "settings";
+      if (v === "prices") loadPricesView();
+      else if (v === "map" && map) setTimeout(() => map.invalidateSize(), 50);
+    });
+  });
+  $("#pv-q")?.addEventListener("input", renderPricesView);
+  $("#pv-trader")?.addEventListener("change", renderPricesView);
+  document.querySelectorAll(".pv-tbl thead th[data-sort]").forEach((th) => {
+    th.addEventListener("click", () => {
+      const s = th.dataset.sort;
+      if (pv.sort === s) pv.dir = -pv.dir;
+      else { pv.sort = s; pv.dir = (s === "name" || s === "trader" || s === "note") ? 1 : -1; }
+      renderPricesView();
+    });
+  });
+
+  $("#win-min")?.addEventListener("click", () => window.pywebview?.api?.minimize());
+  $("#win-max")?.addEventListener("click", () => window.pywebview?.api?.toggle_max());
+  $("#win-close")?.addEventListener("click", () => window.pywebview?.api?.close());
+
+  // ---------- запуск ----------
+  if (!maps.length) {
+    document.body.innerHTML = '<p style="padding:30px;color:#eee;font:15px Segoe UI">Данных карт нет. Соберите их: <code>py -3 tools\\build_map.py</code></p>';
+    return;
+  }
+  wire();
+  setTab(UI.tab);
+  toggleSide(UI.side !== false);
+  const h = readHash();
+  const det = detected();
+  const start = det && det.ok ? det.key
+    : h && window.DZ_DATA[h.key] ? h.key : (window.DZ_DATA[UI.map] ? UI.map : maps[0].key);
+  openMap(start, h && h.key === start ? h.view : null);
+  if (det) setTimeout(() => toast(det.text, 6000), 300);
+})();

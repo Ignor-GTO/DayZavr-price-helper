@@ -1,0 +1,102 @@
+{
+ "chernarus": {
+  "title": "Chernarus",
+  "size": 15360.0,
+  "sat": [
+   "Addons/worlds_chernarusplus_data.pbo",
+   "layers\\"
+  ],
+  "paper": [
+   "Addons/gear_navigation.pbo",
+   "data\\usermap\\",
+   32,
+   512,
+   2
+  ],
+  "config": [
+   "Addons/worlds_chernarusplus.pbo",
+   "ChernarusPlus"
+  ],
+  "wrp": "chernarusplus.wrp",
+  "ce": "Addons/worlds_chernarusplus_ce.pbo",
+  "grid": 32,
+  "tile": 512,
+  "overlap": 32,
+  "mod": "",
+  "objects": true,
+  "sea": true,
+  "summer": false
+ },
+ "livonia": {
+  "title": "Livonia",
+  "size": 12800.0,
+  "sat": [
+   "Addons/worlds_enoch_data.pbo",
+   "layers\\"
+  ],
+  "paper": [
+   "Addons/worlds_enoch_data.pbo",
+   "usermap\\",
+   32,
+   4,
+   2
+  ],
+  "config": [
+   "Addons/worlds_enoch.pbo",
+   "Enoch"
+  ],
+  "wrp": "enoch.wrp",
+  "ce": "Addons/worlds_enoch_ce.pbo",
+  "grid": 32,
+  "tile": 512,
+  "overlap": 32,
+  "mod": "",
+  "objects": true,
+  "sea": false,
+  "summer": true
+ },
+ "nasdara": {
+  "title": "Nasdara",
+  "size": 16384.0,
+  "sat": [
+   "nasdara/Addons/worlds_nasdara_data.pbo",
+   "layers\\"
+  ],
+  "paper": null,
+  "config": null,
+  "wrp": null,
+  "ce": "nasdara/Addons/worlds_nasdara_ce.pbo",
+  "grid": 43,
+  "tile": 512,
+  "overlap": 128,
+  "mod": "",
+  "objects": true,
+  "sea": true,
+  "summer": true
+ },
+ "sakhal": {
+  "title": "Sakhal",
+  "size": 15360.0,
+  "sat": [
+   "sakhal/Addons/worlds_sakhal_data.pbo",
+   "layers\\"
+  ],
+  "paper": [
+   "sakhal/Addons/worlds_sakhal_data.pbo",
+   "usermap\\",
+   32,
+   512,
+   0
+  ],
+  "config": null,
+  "wrp": null,
+  "ce": "sakhal/Addons/worlds_sakhal_ce.pbo",
+  "grid": 32,
+  "tile": 512,
+  "overlap": 32,
+  "mod": "",
+  "objects": true,
+  "sea": true,
+  "summer": true
+ }
+}

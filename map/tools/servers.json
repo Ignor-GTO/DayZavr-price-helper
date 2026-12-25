@@ -1,0 +1,91 @@
+{
+    "hosts":  {
+
+              },
+    "dayzavr":  {
+                    "16":  {
+                               "title":  "СЕРВЕР №16 · ECHO PROTOCOL",
+                               "map":  "sakhal"
+                           },
+                    "3":  {
+                              "title":  "СЕРВЕР №3 · WARZONE",
+                              "map":  "chernarus"
+                          },
+                    "5":  {
+                              "title":  "СЕРВЕР №5 · STALKER ROLEPLAY",
+                              "map":  "areadecay"
+                          },
+                    "21":  {
+                               "title":  "СЕРВЕР №21 · ESCAPE FROM DAYZ",
+                               "map":  "chernarus"
+                           },
+                    "18":  {
+                               "title":  "СЕРВЕР №18 · GREEN HELL",
+                               "map":  "livonia"
+                           },
+                    "12":  {
+                               "title":  "СЕРВЕР №12 · COUNTER DAYZ",
+                               "map":  "counterdayz"
+                           },
+                    "10":  {
+                               "title":  "СЕРВЕР №10 · BADLANDS",
+                               "map":  "nasdara"
+                           },
+                    "2":  {
+                              "title":  "СЕРВЕР №2 · ATOMCORE",
+                              "map":  "pripyat"
+                          },
+                    "8":  {
+                              "title":  "СЕРВЕР №8 · WORLD WAR Z",
+                              "map":  "chernarus"
+                          },
+                    "17":  {
+                               "title":  "СЕРВЕР №17 · EVOLUTION",
+                               "map":  "namalsk"
+                           },
+                    "11":  {
+                               "title":  "СЕРВЕР №11 · WWZ NEW DAWN",
+                               "map":  "chernarus"
+                           },
+                    "1":  {
+                              "title":  "СЕРВЕР №1 · MOUNTWAY",
+                              "map":  "deerisle"
+                          },
+                    "9":  {
+                              "title":  "СЕРВЕР №9 · WARPATH",
+                              "map":  "chernarus"
+                          },
+                    "14":  {
+                               "title":  "СЕРВЕР №14 · RIPPERS",
+                               "map":  "chernarus"
+                           },
+                    "7":  {
+                              "title":  "СЕРВЕР №7 · HELLFIRE",
+                              "map":  "chernarus"
+                          },
+                    "15":  {
+                               "title":  "СЕРВЕР №15 · LATEFALL",
+                               "map":  "deerisle"
+                           },
+                    "20":  {
+                               "title":  "СЕРВЕР №20 · WARRIORS",
+                               "map":  "chernarus"
+                           },
+                    "6":  {
+                              "title":  "СЕРВЕР №6 · WILDHUNT",
+                              "map":  "livonia"
+                          },
+                    "4":  {
+                              "title":  "СЕРВЕР №4 · HORIZON",
+                              "map":  "newhorizons"
+                          },
+                    "19":  {
+                               "title":  "СЕРВЕР №19 · RESIDENT",
+                               "map":  "chernarus"
+                           },
+                    "13":  {
+                               "title":  "СЕРВЕР №13 · TENEMENT",
+                               "map":  "chernarus"
+                           }
+                }
+}

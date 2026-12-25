@@ -1,0 +1,1 @@
+window.DZ_DETECTED = {"map":"chernarus","host":"region1.server11.dayzavr.ru:2411","server":"11","title":"СЕРВЕР №11 · WWZ NEW DAWN","running":false,"at":1798177480623,"key":"chernarus"};

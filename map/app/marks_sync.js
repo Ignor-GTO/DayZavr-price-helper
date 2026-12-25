@@ -1,0 +1,104 @@
+// Обмен метками через Google Apps Script и вкладку «Метки».
+// Свои метки остаются в dzmap.marks.<карта>. Чужие лежат в dzmap.shared_marks.<карта>.
+(function () {
+  const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbwajvOF4DD0xLyCGlLMEnQVvjFVxOGPWPcY7LuW316L7VkFJMLo6hO2iz7127U3Km2R8w/exec";
+  const listeners = [];
+  let timer = null;
+  let mapKey = "";
+  let busy = false;
+
+  const me = () => (localStorage.getItem("dzmap.name") || "Игрок").slice(0, 20);
+  const url = () => localStorage.getItem("dzmap.sheet_url") || DEFAULT_URL;
+  const sharing = () => localStorage.getItem("dzmap.peer_on") === "1";
+  const sharedKey = (key) => "dzmap.shared_marks." + key;
+
+  function shared(key) {
+    if (!sharing()) return [];
+    try { return JSON.parse(localStorage.getItem(sharedKey(key || mapKey)) || "[]"); }
+    catch { return []; }
+  }
+
+  function accept(list, key) {
+    const mine = me();
+    const rows = (Array.isArray(list) ? list : []).filter((m) =>
+      m && m.map === key && m.owner && m.owner !== mine && isFinite(m.x) && isFinite(m.z));
+    localStorage.setItem(sharedKey(key), JSON.stringify(rows));
+    if (key === mapKey) listeners.forEach((fn) => { try { fn(rows); } catch (e) {} });
+  }
+
+  async function call(params) {
+    const base = url();
+    if (!base) throw new Error("нет ссылки Apps Script");
+    const qs = new URLSearchParams(params);
+    const sep = base.includes("?") ? "&" : "?";
+    const r = await fetch(base + sep + qs.toString(), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const text = await r.text();
+    return JSON.parse(text);
+  }
+
+  async function pull(key) {
+    if (!sharing() || busy) return;
+    key = key || mapKey;
+    if (!key) return;
+    busy = true;
+    try {
+      const d = await call({ mk: "1" });
+      if (Array.isArray(d.marks)) accept(d.marks, key);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function publish(key, m) {
+    if (!sharing() || !m || !m.id) return;
+    const d = await call({
+      ma: "1",
+      n: me(),
+      id: String(m.id).slice(0, 24),
+      map: key,
+      x: Math.round(m.x),
+      z: Math.round(m.z),
+      nm: String(m.name || "").slice(0, 40),
+      nt: String(m.note || "").slice(0, 160),
+      ic: String(m.icon || "⭐").slice(0, 8),
+      cl: String(m.color || "").slice(0, 16),
+      mk: "1",
+    });
+    if (Array.isArray(d.marks)) accept(d.marks, key);
+  }
+
+  async function remove(key, id) {
+    if (!sharing() || !id) return;
+    const d = await call({ md: "1", n: me(), id: String(id).slice(0, 24), map: key, mk: "1" });
+    if (Array.isArray(d.marks)) accept(d.marks, key);
+  }
+
+  async function clear(key) {
+    if (!sharing()) return;
+    const d = await call({ mw: "1", n: me(), map: key, mk: "1" });
+    if (Array.isArray(d.marks)) accept(d.marks, key);
+  }
+
+  async function publishAll(key, marks) {
+    if (!sharing() || !Array.isArray(marks)) return;
+    for (const m of marks) {
+      if (m && m.id) await publish(key, m);
+    }
+  }
+
+  function start(key) {
+    mapKey = key || mapKey;
+    if (timer) { clearInterval(timer); timer = null; }
+    if (!sharing() || !mapKey) {
+      if (mapKey) localStorage.removeItem(sharedKey(mapKey));
+      listeners.forEach((fn) => { try { fn([]); } catch (e) {} });
+      return;
+    }
+    const tick = () => { pull(mapKey).catch(() => {}); };
+    tick();
+    timer = setInterval(tick, 8000);
+  }
+
+  window.DZMarks = { shared, onChange(fn) { listeners.push(fn); }, pull, publish, remove, clear, publishAll, start };
+})();

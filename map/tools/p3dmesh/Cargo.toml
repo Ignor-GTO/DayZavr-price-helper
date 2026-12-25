@@ -1,0 +1,13 @@
+[package]
+name = "p3dmesh"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"  # src/odol.rs взят из dayzmake-core 0.7.1 (GPL-2.0-or-later)
+
+[dependencies]
+byteorder = "1.5.1"
+lzokay-native = { version = "0.2.1", default-features = false, features = ["decompress"] }
+serde_json = "1.0.157"
+
+[profile.release]
+opt-level = 3

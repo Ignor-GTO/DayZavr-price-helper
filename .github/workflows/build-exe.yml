@@ -1,0 +1,60 @@
+name: Build EXE
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          (Get-Content version.py -Raw) -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$ver`"" | Set-Content version.py -NoNewline
+
+      - name: Build
+        run: python build_exe.py
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash exe\DayZavrPrices.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path exe\DayZavrPrices.exe.sha256 -Value $hash -NoNewline
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DayZavrPrices
+          path: |
+            exe/DayZavrPrices.exe
+            exe/DayZavrPrices.exe.sha256
+          if-no-files-found: error
+
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            exe/DayZavrPrices.exe
+            exe/DayZavrPrices.exe.sha256
+          generate_release_notes: true

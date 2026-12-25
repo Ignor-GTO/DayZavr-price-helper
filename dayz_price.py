@@ -1,0 +1,2197 @@
+"""
+DayZavr — цена предмета по наведению или горячей клавише.
+
+F8  — распознать предмет под курсором (подсказка в инвентаре / у торговца)
+F9  — распознать надпись в центре экрана (предмет на земле)
+F10 — включить / выключить автоанализ при наведении
+/   — взаимодействие с панелью мышкой (клавишу можно сменить в настройках)
+
+Программа только делает снимок небольшой области экрана и распознаёт текст
+встроенным OCR Windows. В память игры она не лезет и ничего в игру не нажимает.
+"""
+import asyncio
+import ctypes
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from tkinter import filedialog
+import traceback
+from pathlib import Path
+
+try:
+    import map_bridge
+except Exception:
+    map_bridge = None
+
+if map_bridge and "--select-region" in sys.argv:
+    map_bridge.select_region_cli()
+    sys.exit(0)
+if map_bridge and "--map-window" in sys.argv:
+    map_bridge.map_window_main()
+    sys.exit(0)
+
+# Клавиши по умолчанию; меняются в меню, раздел «Клавиши». Число — место клавиши на
+# клавиатуре (скан-код), поэтому раскладка не важна.
+KEYS = {"cursor": [66, "F8"], "center": [67, "F9"], "auto": [68, "F10"], "panel": [53, "/"],
+        "sync": [65, "F7"],
+        "map_gps": [79, "Num 1", True], "map_follow": [80, "Num 2", True],
+        "map_rot": [81, "Num 3", True], "map_side": [75, "Num 4", True],
+        "map_zin": [78, "Num +", True],
+        "map_zout": [74, "Num -", True]}
+KEY_TITLES = {"cursor": "Предмет под курсором", "center": "Предмет на земле",
+              "auto": "Автоанализ вкл/выкл", "panel": "Открыть/закрыть меню", "sync": "Обновить цены",
+              "map_gps": "Карта: GPS вкл/выкл", "map_follow": "Карта: Следить",
+              "map_rot": "Карта: Курс", "map_side": "Карта: Свернуть панель",
+              "map_zin": "Карта: Приблизить",
+              "map_zout": "Карта: Отдалить"}
+
+CURSOR_BOX = (480, 260, 650, 380)  # вокруг курсора: влево, вверх, вправо, вниз
+CENTER_BOX = (900, 420)            # центр экрана: ширина, высота
+
+# Сколько секунд держать цену: табличка у предмета и строка на панели (0 — не убирать)
+HOLD = {"popup_s": (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30), "panel_s": (3, 5, 10, 15, 20, 30, 60, 120, 0)}
+SYNC_SECONDS = 60                  # как часто проверять общую таблицу цен
+POPUP_GAP = 60                     # отступ таблички от мышки, пикселей
+TOOLTIP_TRIES = 5                  # сколько снимков сделать, если подсказка не прочиталась
+OCR_LANGS = ("ru", "en")
+DEBUG = False
+# -------------------------------------------
+
+HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+sys.path.insert(0, str(HERE))
+FROZEN = getattr(sys, "frozen", False)
+# журнал ошибок у exe — во временной папке Windows, рядом с программой файлов нет
+LOG = Path(tempfile.gettempdir()) / "DayZavrPrices.log" if FROZEN else HERE / "log.txt"
+DEFAULTS = {"auto": True, "only_dayz": True, "hover_ms": 300, "popup_s": 5, "panel_s": 5,
+            "hud": True, "shared": True, "keys": KEYS,
+            # место панели: левый верхний угол в окне игры, 0 — прижата к краю. side 1 — прижата
+            # к правому (нижнему) краю: там держатся и меню, и маленькая панель
+            "pos": [0, 0], "side": [0, 0],
+            # вид: прозрачность в процентах и свои цвета (роль: "#rrggbb")
+            "clear": {"panel": 45, "menu": 20, "popup": 5}, "colors": {},
+            "edge": 55}  # зазор между прижатой панелью и краем, в точках экрана
+
+
+def log(msg):
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+from matcher import PriceBook, fold, key_of  # noqa: E402
+import shared  # noqa: E402
+import store  # noqa: E402
+import keyboard  # noqa: E402
+import mss  # noqa: E402
+import winocr  # noqa: E402
+from PIL import Image, ImageChops, ImageDraw, ImageOps  # noqa: E402
+
+user32 = ctypes.windll.user32
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+def cursor_pos():
+    p = POINT()
+    user32.GetCursorPos(ctypes.byref(p))
+    return p.x, p.y
+
+
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("flags", ctypes.c_uint),
+                ("hCursor", ctypes.c_void_p), ("ptScreenPos", POINT)]
+
+
+def world_view():
+    """True — игрок ходит по миру: игра держит курсор ровно в центре экрана
+    (или прячет его). В инвентаре курсор почти никогда не стоит точно в центре."""
+    ci = CURSORINFO()
+    ci.cbSize = ctypes.sizeof(CURSORINFO)
+    shown = True
+    if user32.GetCursorInfo(ctypes.byref(ci)):
+        shown = bool(ci.flags & 1)
+    x, y = cursor_pos()
+    sw, sh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    dx, dy = abs(x - sw // 2), abs(y - sh // 2)
+    return (dx <= 12 and dy <= 12) or (not shown and dx < 60 and dy < 60)
+
+
+user32.GetForegroundWindow.restype = ctypes.c_void_p
+user32.GetAncestor.restype = ctypes.c_void_p
+user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+user32.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+user32.GetClientRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+user32.ClientToScreen.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+user32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+user32.SetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
+
+
+def game_rect():
+    """Где на экране окно игры (x, y, ширина, высота). None — игра не активна.
+    Смотрим на класс окна: слово «DayZ» в заголовке бывает и у вкладки браузера."""
+    h = user32.GetForegroundWindow()
+    if not h:
+        return None
+    buf = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(h, buf, 64)
+    if buf.value.lower() != "dayz":
+        return None
+    r, o = (ctypes.c_long * 4)(), POINT(0, 0)
+    user32.GetClientRect(h, r)
+    user32.ClientToScreen(h, ctypes.byref(o))
+    return (o.x, o.y, r[2], r[3]) if r[2] and r[3] else None
+
+
+user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+
+def hwnd(win):
+    return user32.GetAncestor(win.winfo_id(), 2)
+
+
+def make_overlay(win, through=True, quiet=None):
+    """Окно-оверлей: клики проходят сквозь него в игру, фокус оно не забирает,
+    в панели задач и Alt+Tab его нет. В саму игру ничего не встраивается.
+    through=False — с окном можно работать мышкой."""
+    h = hwnd(win)
+    st = user32.GetWindowLongW(h, -20)
+    new = st | 0x80000 | 0x80  # LAYERED | TOOLWINDOW
+    quiet = through if quiet is None else quiet
+    new = new | 0x20 if through else new & ~0x20          # TRANSPARENT
+    new = new | 0x8000000 if quiet else new & ~0x8000000  # NOACTIVATE
+    if new != st:
+        user32.SetWindowLongW(h, -20, new)
+
+
+def is_ours(h):
+    pid = ctypes.c_ulong()
+    user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    return pid.value == os.getpid()
+
+
+class _MOUSE(ctypes.Structure):
+    _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("data", ctypes.c_ulong),
+                ("flags", ctypes.c_ulong), ("time", ctypes.c_ulong), ("extra", ctypes.c_void_p)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("mi", _MOUSE)]
+
+
+def take_focus(h):
+    """Передать фокус окну. Windows разрешает это только тому, от кого был последний
+    ввод, поэтому сначала пустое событие мыши: ни движения, ни нажатия в нём нет."""
+    e = _INPUT()
+    user32.SendInput(1, ctypes.byref(e), ctypes.sizeof(e))
+    return bool(user32.SetForegroundWindow(h))
+
+
+OWN_RECTS = []  # где наши окна: на снимке закрашиваются, чтобы не читать самих себя
+
+
+def grab(mode):
+    if mode in ("auto", "key"):
+        mode = "center" if world_view() else "cursor"
+    with mss.mss() as sct:
+        mon = sct.monitors[0]
+        if mode == "center":
+            m = sct.monitors[1]
+            w, h = CENTER_BOX
+            box = {"left": m["left"] + (m["width"] - w) // 2,
+                   "top": m["top"] + (m["height"] - h) // 2, "width": w, "height": h}
+            pos = (box["left"] + w // 2 - 170, box["top"] + h + 10)  # под зоной снимка
+        else:
+            cx, cy = cursor_pos()
+            l, u, r, d = CURSOR_BOX
+            box = {"left": cx - l, "top": cy - u, "width": l + r, "height": u + d}
+            pos = (cx, cy)
+        box["left"] = max(box["left"], mon["left"])
+        box["top"] = max(box["top"], mon["top"])
+        box["width"] = min(box["width"], mon["left"] + mon["width"] - box["left"])
+        box["height"] = min(box["height"], mon["top"] + mon["height"] - box["top"])
+        shot = sct.grab(box)
+    img = Image.frombytes("RGB", shot.size, shot.rgb)
+    for x1, y1, x2, y2 in list(OWN_RECTS):
+        a, b = max(x1 - box["left"], 0), max(y1 - box["top"], 0)
+        c, e = min(x2 - box["left"], img.width), min(y2 - box["top"], img.height)
+        if a < c and b < e:
+            img.paste((0, 0, 0), (a, b, c, e))
+    if mode == "center":
+        focus = (img.width // 2, img.height // 2)
+    else:
+        focus = (cx - box["left"], cy - box["top"])
+    return img, pos, focus, mode
+
+
+def prepare(img):
+    g = ImageOps.grayscale(img)
+    g = g.resize((g.width * 2, g.height * 2), Image.LANCZOS)
+    return ImageOps.autocontrast(g).convert("RGB")
+
+
+async def _await(op):
+    return await op
+
+
+def ocr_lines(img, lang, focus, scale=2):
+    """Строки текста и расстояние каждой до курсора (в пикселях экрана)."""
+    try:
+        res = asyncio.run(_await(winocr.recognize_pil(img, lang)))
+    except AssertionError:
+        log(f"Нет языка распознавания «{lang}» в Windows")
+        return []
+    except Exception as e:
+        log(f"OCR {lang}: {e}")
+        return []
+    out, geom = [], []
+    fx, fy = focus[0] * scale, focus[1] * scale
+    for ln in res.lines:
+        rects = [w.bounding_rect for w in ln.words]
+        if not rects:
+            continue
+        x1 = min(r.x for r in rects)
+        y1 = min(r.y for r in rects)
+        x2 = max(r.x + r.width for r in rects)
+        y2 = max(r.y + r.height for r in rects)
+        dx = max(x1 - fx, 0, fx - x2)
+        dy = max(y1 - fy, 0, fy - y2)
+        txt = clean_line(ln.text)
+        out.append((txt, int((dx * dx + dy * dy) ** 0.5 / scale)))
+        geom.append((txt, x1 / scale, y1 / scale, x2 / scale, y2 / scale))
+    ocr_lines.geom = geom
+    return out
+
+
+CONDITION = re.compile(r"^\W{0,3}(сильно\s+)?(нетронут\w*|поношен\w*|поврежден\w*|испорчен\w*|"
+                       r"разрушен\w*|износ\w*)\W*(\S{1,3}\W*)?$", re.I)
+
+# Стадии еды («ГНИЛОЕ», «СЫРОЕ»…) — плашка под состоянием, не название предмета
+FOOD_STAGES = ("гнилое", "гнилой", "гнилая", "сырое", "сырой", "сырая", "запеченное",
+               "запечённое", "вареное", "варёное", "сушеное", "сушёное", "сухое",
+               "подгоревшее", "сгоревшее", "жареное", "приготовленное", "свежее")
+
+
+CONDITIONS = ("нетронуто", "поношено", "повреждено", "сильно повреждено",
+              "испорчено", "разрушено", "полностью разрушено")
+_WEIGHT = re.compile(r"\d\s*(кг|kг|кr|kr)\W*$|^(меньше|больше|около)\s", re.I)
+
+
+def is_condition(t):
+    """«ПОВРЕЖДЕНО» — в том числе с ошибками OCR («ПОВРЕЖДЕНО» → «ПОВРЕЖДЕИО»)."""
+    t = t.strip()
+    if CONDITION.match(t):
+        return True
+    low = re.sub(r"[^а-яё ]", "", t.lower()).strip()
+    return len(low) >= 7 and any(fuzz_ratio(low, c) >= 80 for c in CONDITIONS)
+
+
+def is_weight(t):
+    """Вес справа в шапке подсказки: «МЕНЬШЕ 0,25 КГ», «ОКОЛО 1 КГ»."""
+    first = (t.split() or [""])[0].lower()
+    return bool(_WEIGHT.search(t.strip())) or (
+        len(first) >= 5 and any(fuzz_ratio(first, w) >= 80 for w in ("меньше", "больше", "около")))
+
+
+def is_left(t):
+    """«ОСТАЛОСЬ: 100%» — под весом, на одной строке с состоянием."""
+    first = re.sub(r"[^а-яё]", "", (t.split() or [""])[0].lower())
+    return len(first) >= 6 and fuzz_ratio(first, "осталось") >= 65
+
+
+def find_header(geom, focus):
+    """Шапка подсказки устроена всегда одинаково:
+
+        ● Название предмета            МЕНЬШЕ 0,25 КГ
+          СОСТОЯНИЕ                    ОСТАЛОСЬ: 100%
+
+    Достаточно прочитать любую из трёх служебных надписей, чтобы точно знать,
+    где стоит название. Возвращает (x1, y1, x2, y2) полоски с названием."""
+    marks = []
+    for t, x1, y1, x2, y2 in geom:
+        kind = ("cond" if is_condition(t) else "left" if is_left(t)
+                else "weight" if is_weight(t) else None)
+        if kind:
+            d = abs((y1 + y2) / 2 - focus[1]) + max(x1 - focus[0], 0, focus[0] - x2) / 4
+            marks.append((d, kind, x1, y1, x2, y2))
+    if not marks:
+        return None
+    # настоящая шапка — где служебных надписей рядом больше всего
+    marks.sort(key=lambda m: (-sum(abs(m[3] - o[3]) < 34 for o in marks), m[0]))
+    _, kind, x1, y1, x2, y2 = marks[0]
+    h = min(max(y2 - y1, 9), 30)
+    # строка названия — та же, что у веса, и на строку выше состояния
+    cy = (y1 + y2) / 2 - (0 if kind == "weight" else h * 1.17)
+    same = [m for m in marks if abs((m[3] + m[5]) / 2 - cy) < h * 2]
+    cond = [m for m in same if m[1] == "cond"]
+    right = [m for m in same if m[1] != "cond" and (not cond or m[2] > cond[0][4])]
+    weight = [m for m in right if m[1] == "weight"]
+    if weight:
+        cy = (weight[0][3] + weight[0][5]) / 2
+    # правый край шапки известен по весу, левый — по состоянию
+    if not right and not cond:
+        return None
+    rx = min(m[2] for m in right) - 4 if right else cond[0][2] + h * 24
+    lx = cond[0][2] - h * 0.5 if cond else rx - h * 26
+    return max(lx, 0), max(cy - h * 0.85, 0), rx, cy + h * 0.72
+
+
+# В инвентаре машины к названию приписан «ID: 266964». OCR читает «ID:» как «Ю:», «10.»,
+# «II):», «D». Числа самих названий («Сошки M200», «ФП-100») под это не подходят.
+_D = r"[\dOОoоЗзБбIl]"
+_ID = r"(?:[IІl1|!]{0,2}[DОO0)]\)?|II\)?|It\)|Ю|Н\))"
+ID_TAIL = re.compile(rf"\s+{_ID}(?:\s*[.•]?[:;•].{{0,12}}|\s*\.+\s*{_D}*|\s+\d{_D}{{3,}})\W*$")
+
+
+def strip_id(t):
+    return ID_TAIL.sub("", t)
+
+
+def name_in(geom, box, has_cond=False):
+    """Уже прочитанная строка, попавшая в полоску названия."""
+    x1, y1, x2, y2 = box
+    geom = [(strip_id(g[0]), *g[1:]) for g in geom]
+    got = [(g[1], g[0]) for g in geom
+           if y1 <= (g[2] + g[4]) / 2 <= y2 and g[1] >= x1 - 6 and g[3] <= x2 + 6
+           and not is_junk(g[0]) and not is_weight(g[0])]
+    if not got or (has_cond and min(got)[0] - x1 > (y2 - y1) * 1.3):
+        return None  # начало названия не прочиталось
+    return min(got)[1]
+
+
+def bright(img, scale, lo, hi, invert=True):
+    """Текст подсказки почти белый: всё темнее lo — фон, ярче hi — буквы.
+    Так пропадают картинки предметов, которые просвечивают под подсказкой."""
+    r, g, b = img.split()
+    m = ImageChops.darker(ImageChops.darker(r, g), b)
+    m = m.resize((round(m.width * scale), round(m.height * scale)), Image.LANCZOS)
+    m = m.point([max(0, min(255, (v - lo) * 255 // (hi - lo))) for v in range(256)])
+    return (ImageOps.invert(m) if invert else m).convert("RGB")
+
+
+HEADER_BAND = (60, 110)  # шапка подсказки почти всегда здесь: выше и ниже курсора
+
+
+def read_tooltip(img, focus, book, min_score=82):
+    """Название предмета из подсказки: (название, совпадения, полоска).
+    Полоска None — подсказки на снимке нет.
+
+    Сначала читается узкая полоса у курсора — это в несколько раз быстрее.
+    Весь снимок разбирается, только если в полосе предмет не нашёлся."""
+    top = max(focus[1] - HEADER_BAND[0], 0)
+    band = img.crop((0, top, img.width, min(focus[1] + HEADER_BAND[1], img.height)))
+    ocr_lines(prepare(band), "ru", (focus[0], focus[1] - top))
+    geom = [(t, x1, y1 + top, x2, y2 + top) for t, x1, y1, x2, y2
+            in getattr(ocr_lines, "geom", [])]
+    box = find_header(geom, focus)
+    if box:
+        res = read_name(img, geom, box, book, min_score)
+        if res[1]:
+            return res
+    for pic in (lambda: prepare(img), lambda: bright(img, 2, 90, 200),
+                lambda: bright(img, 2, 130, 220, False)):
+        ocr_lines(pic(), "ru", focus)
+        geom = getattr(ocr_lines, "geom", [])
+        box = find_header(geom, focus)
+        if box:
+            return read_name(img, geom, box, book, min_score)
+    return None, [], None
+
+
+def read_name(img, geom, box, book, min_score):
+    """Прочитать название в найденной шапке."""
+    reads, best = [], []
+    has_cond = any(is_condition(g[0]) and abs(g[1] - box[0]) < 30 for g in geom)
+
+    def add(text, ru=True):
+        nonlocal best
+        text = strip_id(text or "")
+        # это точно строка названия, а первую букву OCR иногда читает строчной
+        text = text[:1].upper() + text[1:]
+        if not text or is_junk(text) or is_weight(text):
+            return False
+        if ru:
+            reads.append(text)
+        got = book.match([text], min_score=min_score)
+        if got and (not best or got[0][1] > best[0][1]):
+            best = got
+        return bool(best) and best[0][1] >= 97
+
+    if add(name_in(geom, box, has_cond)):
+        return reads[0], best, box
+    # вырезаем одну строку названия и читаем её отдельно, по-разному обработав
+    strip = img.crop(tuple(round(v) for v in (
+        box[0], box[1], min(box[2], img.width), min(box[3], img.height))))
+    if strip.width < 20 or strip.height < 6:
+        return (reads[0] if reads else None), best, box
+    for lang in OCR_LANGS:
+        for sc, lo, hi, inv in ((3, 90, 200, True), (2, 120, 210, True), (4, 60, 190, True),
+                                (3, 140, 230, False), (3, 0, 255, False)):
+            p = bright(strip, sc, lo, hi, inv)
+            pic = Image.new("RGB", (p.width + 80, p.height + 80),
+                            (255, 255, 255) if inv else (0, 0, 0))
+            pic.paste(p, (40, 40))
+            ocr_lines(pic, lang, (0, 0), 1)
+            words = [g for g in sorted(getattr(ocr_lines, "geom", []), key=lambda g: g[1])]
+            # название начинается у левого края; если начало не прочиталось,
+            # хвост («M60E3» от «Сошки M60E3») дал бы чужую цену
+            if not words or (has_cond and (words[0][1] - 40) / sc > (box[3] - box[1]) * 1.3):
+                continue
+            opts = [" ".join(g[0] for g in words)]
+            if len(words) > 1:
+                opts.append(words[0][0])
+            if any([add(o, lang == "ru") for o in opts]):
+                return best[0][2][0]["name"], best, box
+    if best:
+        return best[0][2][0]["name"], best, box
+    for text in reads:
+        best = book.match_prefix(text)
+        if best:
+            return best[0][2][0]["name"], best, box
+    # в таблице нет: показываем вариант, больше всего похожий на остальные прочтения
+    name = max(reads, key=lambda a: sum(fuzz_ratio(a, b) for b in reads), default=None)
+    return name, [], box
+
+
+_BULLET = re.compile(r"^\s*(?:[^\w\s]|[^\W\d])[^\w\s]?\s+(?=\w\w)")
+
+
+def clean_line(t):
+    """Цветная точка перед названием предмета читается как «О»: «О Сковорода»."""
+    return _BULLET.sub("", t).strip()
+
+
+NEAR_TEXT = {"cursor": 160, "center": 220}  # дальше — уже не подсказка к предмету
+NEAR_MARGIN = 70  # на сколько дальше самой близкой строки ещё смотреть
+
+# Предметы с полоской использований: торговец берёт только полные
+USES_BAR = ("спички", "зажигалк", "скотч", "изолент", "набор для шить", "набор для ремонта",
+            "точильный", "эпоксид", "дезинфицир", "настойк", "wd40", "смазк", "кресало",
+            "комплект для чистки", "отмычк", "баллон", "паяльн", "сварк", "аптечк", "бинт",
+            "таблетк", "уголь", "пена", "fireclean", "kektape", "zippo", "cricket")
+
+
+# Надписи интерфейса, которые не являются предметами
+IGNORE = re.compile(
+    r"(^|\s)(взять|в руки|открыть|закрыть|разблокировать|заблокировать|собрать|"
+    r"удерживайте|осмотреть|надеть|снять|использовать|зажечь|потушить|сесть|"
+    r"выйти|завести|заглушить|поднять|положить|разобрать|починить|заправить|"
+    r"налить|выпить|съесть|перевязать|обыскать|торговать|говорить|поговорить|"
+    r"заражен\w*|метка|сервер|global|admin|ukrop|укроп)(\s|$|\W)"
+    r"|\bid\s*:|\d+(?:[.,]\d+)?\s*км\b|\d+(?:[.,]\d+)?\s+[мm]\b|dayzavr\.ru"
+    r"|\b(уаз|камаз|ваз|нива|лада|волга|бтр)\b|\b\w{1,3}:\s*\d{3,}",
+    re.I)
+
+
+# Слова интерфейса — сравниваются нечётко, т.к. OCR их искажает («ВЗАТЬ», «руКИ»)
+UI_WORDS = ("взять", "руки", "в", "удерживайте", "открыть", "закрыть", "собрать",
+            "разблокировать", "заблокировать", "осмотреть", "надеть", "снять",
+            "использовать", "снаряжение", "полуавт", "одиночн", "автомат", "f", "e",
+            # состояние и свойства предмета
+            "нетронуто", "поношено", "повреждено", "сильно", "испорчено", "разрушено",
+            "прохладное", "холодное", "теплое", "горячее", "мокрое", "сырое", "сухое",
+            "меньше", "больше", "около", "осталось", "кг", "зараженный", "зараженная",
+            "поблизости", "техническое", "состояние") + FOOD_STAGES
+
+# латиница и цифры, похожие на русские буквы: «B3RTb» → «взятв»
+_LOOK = str.maketrans("abcehkmoptxyu3069rn", "авсенкмортхуизобдяп")
+
+
+# Строка, начинающаяся с этих слов, — действие, а не предмет.
+# «Руки» сюда не входит: есть «Рука бюрера», «Рука излома» — их отсекает только целая строка «РУКИ».
+START_ACTIONS = ("взять", "открыть", "закрыть", "собрать", "разблокировать",
+                 "заблокировать", "осмотреть", "использовать", "надеть", "снять")
+
+
+def fuzz_ratio(a, b):
+    from rapidfuzz import fuzz
+    return fuzz.ratio(a, b)
+
+
+def _ui_word(w):
+    from rapidfuzz import fuzz
+    w = w.lower().strip("[]():,.!?:%")
+    if not w or w.replace(",", "").replace(".", "").isdigit():
+        return True
+    need = 75 if len(w) <= 5 else 90  # «горючее» ≠ «горячее»
+    return any(fuzz.ratio(v, u) >= need for v in (w, w.translate(_LOOK)) for u in UI_WORDS)
+
+
+def is_junk(text):
+    t = text.strip()
+    letters = [c for c in t if c.isalpha()]
+    if sum(c.isalnum() for c in t) < 2 or not letters or bool(IGNORE.search(t)):
+        return True
+    if CONDITION.match(t):  # «ПОВРЕЖДЕНО», «ПОВРЕЖДЕНО Гн» — состояние, не название
+        return True
+    if "[" in t or "]" in t:  # «[УДЕРЖИВАЙТЕ]» и его искажения
+        return True
+    if any(c.isalpha() and not ("а" <= c.lower() <= "я" or c.lower() in "ёй"
+                                or "a" <= _base(c).lower() <= "z") for c in t):
+        return True  # мусорные символы вроде «Ø»
+    words = t.split()
+    if t[0].isalpha() and t[0].islower() and len(words) >= 2:
+        return True  # кусок описания: названия начинаются с заглавной
+    if len(words) > 9 or (len(words) >= 5 and re.search(r"[.!?]\s+[А-ЯЁ][а-яё]{3,}\s+[а-яё]", t)):
+        return True  # длинная фраза или два предложения — описание
+    if not has_vowels(t):
+        return True  # «ШШшНШШПШГшп» — трава и тени, прочитанные как буквы
+    for w in re.split(r"[\s\-/]+", t):  # кириллица и латиница в одном слове («ВЗRTЬ»)
+        lw = w.lower()
+        if any("а" <= c <= "я" for c in lw) and any("a" <= c <= "z" for c in lw):
+            return True
+    first = words[0].lower().strip("[]():,.!?")
+    firsts = {first, first.translate(_LOOK)}
+    if any(fuzz_ratio(f, a) >= 70 for f in firsts for a in START_ACTIONS):
+        return True  # «Взять…», «ВЗRTЬ В […», «Открыть», «Закрыть: …»
+    return all(_ui_word(w) for w in words)
+
+
+def _base(c):
+    """Латинская буква без диакритики: á → a."""
+    import unicodedata
+    d = unicodedata.normalize("NFKD", c)
+    return d[0] if d else c
+
+
+_VOW = set("аеёиоуыэюяaeiouy")
+
+
+def has_vowels(text):
+    """В нормальном слове длиннее 3 букв есть гласные (хотя бы каждая 6-я буква)."""
+    for w in re.split(r"[\s/\-]+", text):
+        letters = [c.lower() for c in w if c.isalpha()]
+        if not any("а" <= c <= "я" or c == "ё" for c in letters):
+            continue  # латинские сокращения (DZVR, SSD, USB) — без гласных нормально
+        if len(letters) <= 5 and (w.isupper() or len(letters) <= 4):
+            continue  # сокращения: КСВК, ВССК, «Стнд.»
+        if sum(c in _VOW for c in letters) * 6 < len(letters):
+            return False
+        if re.search(r"(.)\1\1", "".join(letters)):
+            return False
+    return True
+
+
+def plausible_name(text):
+    """Похоже ли на название предмета — чтобы не показывать «нет в таблице» на шум."""
+    letters = [c for c in text if c.isalpha()]
+    cyr = sum("а" <= c.lower() <= "я" or c.lower() == "ё" for c in letters)
+    return len(letters) >= 4 and (cyr / len(letters) > 0.6 or " " in text.strip())
+
+
+def looks_like_label(text):
+    """Подпись предмета в мире пишется ЗАГЛАВНЫМИ буквами."""
+    letters = [c for c in text if c.isalpha()]
+    return len(letters) >= 4 and sum(c.isupper() for c in letters) / len(letters) > 0.7
+
+
+def near_lines(lines, where="cursor"):
+    """Только строки рядом с курсором: квесты, заголовки соседних
+    контейнеров и прочий интерфейс по краям отбрасываются."""
+    lim0 = NEAR_TEXT.get(where, 160)
+    good = sorted(((t, d) for t, d in lines if not is_junk(t) and d <= lim0),
+                  key=lambda x: x[1])
+    if where == "center":  # в мире предмет подписан заглавными — остальное шум
+        good = [(t, d) for t, d in good if looks_like_label(t)]
+    if not good:
+        return []
+    lim = good[0][1] + NEAR_MARGIN
+    return [(t, d) for t, d in good if d <= lim]
+
+
+def label_above(geom):
+    """Название предмета у прицела: строка прямо над «Взять»."""
+    for t, x1, y1, x2, y2 in geom:
+        first = (t.split() or [""])[0].lower()
+        if fuzz_ratio(first, "взять") < 75:
+            continue
+        h = min(max(y2 - y1, 10), 24)
+        row = sorted((g[1], g[0]) for g in geom
+                     if h * 1.4 < (y1 + y2) / 2 - (g[2] + g[4]) / 2 < h * 4.6
+                     and g[1] > x1 - h * 1.5)
+        name = " ".join(r[1] for r in row)
+        if name and fuzz_ratio(row[0][1].split()[0].lower(), "взять") < 75:
+            return name[:1].upper() + name[1:]
+    return None
+
+
+def read_world(img, focus, book, quick=False):
+    """Надпись у прицела: (совпадения, прочитанные строки).
+    Буквы там почти белые, поэтому сначала оставляем на снимке только самое светлое —
+    пёстрый фон под надписью (трава, ковёр, доски) пропадает.
+    quick — автоанализ на ходу: если надписи не видно, дальше не искать."""
+    best, seen = [], []
+    for n, pic in enumerate((lambda: bright(img, 2, 170, 240), lambda: bright(img, 2, 130, 220),
+                             lambda: bright(img, 2, 190, 245), lambda: prepare(img))):
+        got = ocr_lines(pic(), "ru", focus)
+        name = label_above(getattr(ocr_lines, "geom", []))
+        if name and is_junk(name):
+            name = None
+        near = near_lines(got, "center")
+        found = book.match([name], min_score=88) if name else []
+        found = found or book.match(near[:2], min_score=90)
+        if not found and not (near and plausible_name(near[0][0])):
+            found = book.match(near, min_score=90)
+        if found and (not best or found[0][1] > best[0][1]):
+            best = found
+        if best and best[0][1] >= 97:
+            break
+        seen = seen or ([(name, 0)] if name else near)
+        if quick and n == 1 and not seen:
+            return best, seen
+    if not best and seen:  # названия латиницей
+        for lo, hi in ((170, 240), (130, 220)):
+            got = ocr_lines(bright(img, 2, lo, hi), "en", focus)
+            best = book.match(near_lines(got, "center")[:2], min_score=90)
+            if best:
+                break
+    return best, seen
+
+
+def fmt(n):
+    return f"{n:,}".replace(",", "\u00a0") + "\u00a0₽"  # цена не рвётся на две строки
+
+
+PANEL = "#141519"  # фон значка у часов
+COLORS = {"bg": "#0c0d10", "ink": "#f3efe8", "ok": "#3fae62", "acc": "#ff7a2f",
+          "warn": "#f0a040", "mute": "#979490"}
+COLOR_TITLES = {"bg": "Фон", "ink": "Название и кнопки", "ok": "Цена",
+                "acc": "Рамка и «Нет в таблице»", "warn": "Предупреждения", "mute": "Мелкий текст"}
+CLEAR_TITLES = {"panel": "Прозрачность панели", "menu": "Прозрачность меню",
+                "popup": "Прозрачность таблички"}
+CLEAR_MAX = {"panel": 100, "menu": 80, "popup": 80}
+PALETTE = ("#ffffff", "#ebe8dd", "#b9beb4", "#7d837b", "#4a504b", "#2b302d", "#14181a", "#000000", "#101c33",
+           "#ff5c5c", "#e0583a", "#f0a040", "#ffe066", "#8fd18b", "#3ddc84", "#4dd9e8", "#5aa9ff", "#c58bff",
+           "#ff8fc7", "#8c2f2f", "#8a5a1c", "#6b6b1f", "#2f6b3a", "#1f6b6b", "#24508f", "#5a3a8c", "#7a2f5c")
+
+
+def _rgb(c):
+    return [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def blend(a, b, k):
+    return "#" + "".join(f"{round(x + (y - x) * k):02x}" for x, y in zip(_rgb(a), _rgb(b)))
+
+
+def contrast(a, b):
+    """Насколько цвета различимы: 1 — сливаются, 21 — чёрный и белый."""
+    def light(c):
+        v = [(x / 255) ** 2.2 for x in _rgb(c)]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] + 0.05
+    a, b = light(a), light(b)
+    return max(a, b) / min(a, b)
+
+
+def theme(own):
+    """Все цвета программы по выбранным человеком. Текст, который слился бы с фоном,
+    делается светлее или темнее. Повторов нет: по цвету потом узнаём, что перекрашивать."""
+    c = {**COLORS, **own}
+    bg = c["bg"]
+    far = max(("#000000", "#ffffff"), key=lambda x: contrast(x, bg))
+    text = {}
+    for role in ("ink", "ok", "acc", "warn", "mute"):
+        k = 0
+        while contrast(blend(c[role], far, k), bg) < 4.5 and k < 1:
+            k = min(k + 0.1, 1)
+        text[role] = blend(c[role], far, k)
+    plain = "bg" not in own  # обычный фон: подобранные вручную оттенки
+    want = {"PANEL_BG": "#000000" if plain else bg, "BG": bg,
+            # этот цвет в панели вырезается, сквозь него видно подложку и игру. Он почти равен
+            # фону, чтобы у сглаженных букв не было каймы
+            "CLEAR": "#010203" if plain else bg,
+            "BTN": "#1b1c20" if plain else blend(bg, text["ink"], 0.13),
+            "BTN_HOT": "#2a2420" if plain else blend(bg, text["ink"], 0.25),
+            "BTN_ON": blend("#1b1c20" if plain else bg, text["acc"], 0.45),
+            "INK": text["ink"], "OK": text["ok"], "ACC": text["acc"], "WARN": text["warn"],
+            "MUTE": text["mute"]}
+    used, out = set(), {}
+    for name, v in want.items():
+        n, step = int(v[1:], 16), -1 if int(v[5:], 16) > 127 else 1
+        while v in used:  # сдвиг на единицу на глаз не виден
+            n += step
+            v = f"#{n:06x}"
+        used.add(v)
+        out[name] = v
+    return out
+
+
+PANEL_BG, BG, CLEAR, BTN, BTN_HOT, BTN_ON, INK, OK, ACC, WARN, MUTE = theme({}).values()
+PANEL_W = 310
+SAMPLE_JSON = """[
+  {
+    "name": "Туристическая карта",
+    "sell": 280,
+    "trader": "Олег",
+    "size": "1x2",
+    "note": "любая заметка"
+  },
+  { "name": "Мёд", "sell": 0 },
+  { "name": "Сковорода", "sell": null }
+]"""
+SAMPLE_HELP = ("Обязательно только name (название) и sell (цена): 0 — цена не указана, "
+               "null — не берут.")
+SNAP = 8  # ближе этого к своему зазору у края панель прилипает
+EDGE_MAX = 200
+WIPE_TEXT = "Удалить все данные и выйти"
+
+
+def place_popup(cur, tip, w, h, sw, sh, gap=None):
+    """Куда поставить табличку: в стороне от мышки и не поверх подсказки игры."""
+    gap = POPUP_GAP if gap is None else gap
+    cx, cy = cur
+    x = cx + gap
+    if x + w > sw - 10:  # справа не помещается — слева от мышки
+        x = cx - gap - w
+    if not tip:
+        return x, cy + gap if cy + gap + h <= sh - 10 else cy - gap - h
+    y = tip[1] - 14 - h  # над подсказкой
+    if y >= 0:
+        return x, y
+    return min(tip[0] - 40, cx - gap) - w, max(tip[1], 0)  # сверху нет места — слева
+
+
+SHARED = "prices.shared"  # под этим именем хранится последняя копия общей таблицы
+
+
+def load_prices(use_shared=True):
+    """Цены при запуске: копия общей таблицы, свой загруженный файл или встроенные."""
+    for name in ([SHARED] if use_shared else []) + ["prices"]:
+        text = store.read(name)
+        if text:
+            try:
+                return PriceBook(check_prices(json.loads(text)))
+            except Exception as e:
+                log(f"{name} не читается: {e}")
+    return PriceBook(HERE / "prices.json")
+
+
+def fetch_shared(current):
+    """Скачать общую таблицу. Возвращает (строки или None, сообщение, всё ли хорошо)."""
+    try:
+        rows, bad = shared.parse(shared.download())
+    except PermissionError:
+        return None, "Нет доступа к общей таблице: в ней нужно включить просмотр по ссылке", False
+    except ValueError as e:
+        return None, f"Общая таблица: {e}. Работают прежние цены", False
+    except Exception as e:
+        log(f"shared: {e}")
+        return None, "Нет связи с общей таблицей, работает сохранённая копия", False
+    if not rows or (current >= 20 and len(rows) < current / 2):
+        return None, (f"В общей таблице вдруг осталось строк: {len(rows)}. Похоже, их стёрли. "
+                      "Работают прежние цены"), False
+    msg = f"Общая таблица: {len(rows)} строк, проверено в {time.strftime('%H:%M')}"
+    empty = [r["name"] for r in rows if r["sell"] == 0]
+    if empty:
+        msg += f"\nБез цены {len(empty)}: " + ", ".join(empty[:3])
+    if bad:
+        msg += f"\nПропущено {len(bad)}: " + "; ".join(bad[:2])
+    return rows, msg, not bad
+
+
+def fetch_words():
+    """Слова-исключения из общей таблицы. None — не получилось, остаются прежние."""
+    try:
+        return shared.parse_words(shared.download(shared.WORDS_URL))
+    except Exception as e:
+        log(f"words: {e}")
+        return None
+
+
+def load_words():
+    try:
+        return [str(w) for w in json.loads(store.read("words"))]
+    except (TypeError, ValueError):
+        return ["дверь"]
+
+
+def excluded(text, words):
+    """Есть ли в надписи слово-исключение. Выражение из нескольких слов — все его слова.
+    Окончание и одна ошибка OCR не мешают: «дверь» — это и «ДВЕРИ»."""
+    have = fold(key_of(text)).split()
+
+    def same(w):
+        return any(h == w or (len(w) >= 4 and h[0] == w[0] and fuzz_ratio(h, w) >= 80)
+                   for h in have)
+    return any(ws and all(same(w) for w in ws)
+               for ws in (fold(key_of(x)).split() for x in words))
+
+
+def has_russian_ocr():
+    try:
+        return bool(winocr.OcrEngine.is_language_supported(winocr.Language("ru")))
+    except Exception as e:
+        log(f"OCR: {e}")
+        return False
+
+
+def self_check(path, x, y):
+    """DayZavrPrices.exe --check снимок.png X Y — проверка без игры, итог в check.txt."""
+    img = Image.open(path).convert("RGB")
+    name, found, _ = read_tooltip(img, (int(x), int(y)), load_prices())
+    rows, msg, _ = fetch_shared(0)
+    store.write("prices.shared", json.dumps(rows or [], ensure_ascii=False))
+    kept = len(json.loads(store.read("prices.shared")))
+    old = store.read("settings")
+    store.wipe()
+    wiped = store.read("settings") is None and store.read("prices.shared") is None
+    (Path(sys.executable if FROZEN else __file__).parent / "check.txt").write_text(json.dumps(
+        {"ru": has_russian_ocr(), "name": name, "found": [f[0] for f in found],
+         "shared": msg, "rows": len(rows or []), "kept": kept, "words": fetch_words(), "settings": old, "wiped": wiped},
+        ensure_ascii=False), encoding="utf-8")
+
+
+def check_prices(data):
+    """Проверить загружаемую таблицу. Возвращает строки или бросает ValueError."""
+    if not isinstance(data, list) or not data:
+        raise ValueError("нужен непустой список предметов")
+    out = []
+    for n, r in enumerate(data, 1):
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str) \
+                or not key_of(r["name"]):
+            raise ValueError(f"строка {n}: нет названия (name)")
+        if "sell" not in r:
+            raise ValueError(f"строка {n} «{r['name'][:25]}»: нет цены (sell)")
+        v = r["sell"]
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+            raise ValueError(f"строка {n} «{r['name'][:25]}»: цена (sell) не число")
+        out.append({**r, "sell": None if v is None else round(v),
+                    "trader": str(r.get("trader") or "Торговец"),
+                    "size": str(r.get("size") or "")})
+    return out
+
+
+def install_prices(path):
+    """Проверить новый файл цен и сохранить у себя. Прежний тоже хранится."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (ValueError, UnicodeError):
+        raise ValueError("это не файл JSON или он повреждён")
+    rows = check_prices(data)
+    old = store.read("prices")
+    if old and FROZEN:
+        store.write("prices.old", old)
+    if FROZEN or store.DATA != HERE:  # исходный prices.json проекта не затираем
+        store.write("prices", json.dumps(rows, ensure_ascii=False))
+    return PriceBook(rows)
+
+
+_ROWS = {16: "QWERTYUIOP[]", 30: "ASDFGHJKL;'", 44: "ZXCVBNM,./", 2: "1234567890-="}
+SCAN_NAMES = {a + i: c for a, row in _ROWS.items() for i, c in enumerate(row)}
+SCAN_NAMES.update({41: "`", 43: "\\", 57: "Пробел", 58: "Caps Lock", 15: "Tab", 28: "Enter",
+                   14: "Backspace"})
+# Shift двигает панель, остальные нужны для сочетаний в Windows и игре
+BAD_SCANS = {29: "Ctrl", 42: "левый Shift", 54: "правый Shift", 56: "Alt", 91: "Win", 92: "Win"}
+
+
+def key_title(scan, name, keypad=False):
+    """Подпись клавиши, одинаковая в любой раскладке."""
+    if keypad:
+        return "Num " + ("/" if scan == 53 else (name or "?").capitalize())
+    if scan in SCAN_NAMES:
+        return SCAN_NAMES[scan]
+    name = name or f"№{scan}"
+    return name.upper() if len(name) <= 3 else name.capitalize()
+
+
+def good_keys(saved):
+    """Клавиши из настроек; испорченные записи заменяются обычными."""
+    out = {}
+    for act, default in KEYS.items():
+        v = saved.get(act) if isinstance(saved, dict) else None
+        ok = (isinstance(v, list) and len(v) in (2, 3) and isinstance(v[0], int)
+              and isinstance(v[1], str))
+        out[act] = list(v if ok else default)
+    # новая клавиша не должна совпасть с той, что человек уже назначил сам
+    taken = {v[0] for a, v in out.items() if a != "sync"}
+    if out["sync"][0] in taken:
+        out["sync"] = next([c, n] for c, n in ((65, "F7"), (64, "F6"), (63, "F5"), (62, "F4"),
+                                               (61, "F3")) if c not in taken)
+    return out
+
+
+class App:
+    def __init__(self):
+        self.cfg = dict(DEFAULTS)
+        try:
+            self.cfg.update(json.loads(store.read("settings") or "{}"))
+        except Exception:
+            pass
+        old = {"F11": 87, "F7": 65}.get(self.cfg.get("panel_key"))
+        if old:  # настройки прошлой версии
+            self.cfg["keys"] = {**KEYS, "panel": [old, self.cfg["panel_key"]]}
+        self.cfg = {k: v for k, v in self.cfg.items() if k in DEFAULTS}
+        self.cfg["keys"] = good_keys(self.cfg["keys"])
+        if not isinstance(self.cfg["edge"], int) or not 0 <= self.cfg["edge"] <= EDGE_MAX:
+            self.cfg["edge"] = DEFAULTS["edge"]
+        self.cfg["clear"] = {
+            k: v if isinstance(v, int) and 0 <= v <= CLEAR_MAX[k] else DEFAULTS["clear"][k]
+            for k, v in ((k, (self.cfg["clear"] or {}).get(k) if isinstance(self.cfg["clear"], dict)
+                          else None) for k in CLEAR_MAX)}
+        own = self.cfg["colors"] if isinstance(self.cfg["colors"], dict) else {}
+        self.cfg["colors"] = {k: v for k, v in own.items() if k in COLORS
+                              and isinstance(v, str) and re.fullmatch("#[0-9a-f]{6}", v)}
+        globals().update(theme(self.cfg["colors"]))
+        self.picking = None      # какой цвет сейчас выбирают
+        self.sample_until = 0    # до какого времени висит образец таблички
+        self.look_job = None
+        self.edge, self.edge_job = self.cfg["edge"], None
+        for key in ("pos", "side"):
+            v = self.cfg[key]
+            ok = isinstance(v, list) and len(v) == 2 and all(isinstance(n, (int, float)) for n in v)
+            self.cfg[key] = list(v if ok else DEFAULTS[key])
+        for key, steps in HOLD.items():
+            if self.cfg[key] not in steps:
+                self.cfg[key] = DEFAULTS[key]
+        self.book = load_prices(self.cfg["shared"])
+        self.words = load_words()    # слова-исключения
+        self.shared_rows = None      # что сейчас загружено из общей таблицы
+        self.sync_now = threading.Event()
+        self.wipe_armed = self.wiped = False
+        self.sync_loud = False
+        self.q = queue.Queue()
+        self.busy = False
+        self.heard = []  # что прочиталось у курсора без подсказки предмета
+        self.popup_was_open = False
+        self.hide_job = None
+        self.last_job = None     # когда убрать находку с панели
+        self.last_hidden = False
+        self.started = self.tab_at = 0  # начало распознавания и последнее нажатие Tab
+        self.last_pos = cursor_pos()
+        self.still_since = time.time()
+        self.done_pos = None  # где уже распознавали — не повторять
+        self.last_sig = None
+        self.next_world = 0
+
+        self.interactive, self.tab, self.alarm = False, "main", False
+        self.root = tk.Tk()
+        self.build_panel()
+        self.build_popup()
+        self.game = None          # окно игры, пока оно активно
+        self.game_hwnd = None
+        self.interactive = False  # панель принимает мышку
+        self.opened_at = 0
+        self.dialog = False
+        self.drag = None
+        self.swallow = self.movable = False
+        self.tray = None
+
+        self.held = set()        # зажатые клавиши: автоповтор не считается нажатием
+        self.capture = None      # какую клавишу сейчас назначают
+        self.skip_up = None
+        keyboard.hook(self.on_key)
+
+        if has_russian_ocr():
+            self.status(f"Готово. В таблице {len(self.book.rows)} строк.")
+        else:
+            self.status("В Windows нет распознавания русского текста. Добавьте русский язык: "
+                        "Параметры → Время и язык → Язык и регион, затем перезапустите "
+                        "программу.", ACC)
+        self.root.after(20, self.poll)
+        self.root.after(40, self.watch_hover)
+        self.root.after(60, self.watch_game)
+        self.root.after(80, self.watch_shift)
+
+    # ---------- панель-оверлей ----------
+    # Два окна друг над другом: полупрозрачная подложка и поверх неё текст
+    # с вырезанным фоном. Так фон прозрачный, а буквы остаются яркими.
+    def build_panel(self):
+        self.root.withdraw()  # главное окно только держит программу, его не видно
+        self.back = tk.Toplevel(self.root, bg=PANEL_BG)
+        self.panel = tk.Toplevel(self.root, bg=CLEAR)
+        for w in (self.back, self.panel):
+            w.withdraw()
+            w.overrideredirect(True)
+            w.attributes("-topmost", True)
+        self.back.attributes("-alpha", self.opacity("panel"))
+        self.panel.attributes("-transparentcolor", CLEAR)
+        self.line = tk.Frame(self.panel, bg=ACC, height=2)
+        self.line.pack(fill="x")
+        f = self.inner = tk.Frame(self.panel, bg=CLEAR)
+        f.pack(fill="both")
+
+        self.tabs = tk.Frame(f, bg=CLEAR)
+        self.tab_btn = {}
+        for key, text in (("main", "Цены"), ("settings", "Настройки"),
+                          ("keys", "Клавиши"), ("look", "Вид")):
+            b = self.button(self.tabs, text, lambda k=key: self.set_tab(k))
+            b.pack(side="left", fill="x", expand=True, padx=(0, 4) if key != "look" else 0)
+            self.tab_btn[key] = b
+        self.body = tk.Frame(f, bg=CLEAR)
+        self.body.pack(fill="x", pady=(6, 0))
+
+        # раздел 1: что нашлось и подсказки
+        m = self.page_main = tk.Frame(self.body, bg=CLEAR)
+        wrap = PANEL_W - 30
+        self.lbl_last = tk.Label(m, text="Наведите на предмет", bg=CLEAR, fg=INK,
+                                 font=("Segoe UI", 11, "bold"), anchor="w", justify="left",
+                                 wraplength=wrap)
+        self.lbl_last.pack(fill="x")
+        self.lbl_status = tk.Label(m, text="", bg=CLEAR, fg=MUTE, font=("Segoe UI", 9),
+                                   anchor="w", justify="left", wraplength=wrap)
+        self.keys_full = tk.Label(
+            m, bg=CLEAR, fg=MUTE, font=("Segoe UI", 9),
+            anchor="w")
+        self.btn_sync = self.button(m, "⟳  Обновить цены из таблицы", self.ask_sync)
+        self.map_row = tk.Frame(m, bg=CLEAR)
+        self.btn_map = self.button(self.map_row, "🗺  Карта", lambda: map_bridge and map_bridge.open_map())
+        self.btn_map.pack(side="left", fill="x", expand=True, padx=(0, 3))
+        self.btn_gps = self.button(self.map_row, "📡  Live GPS", self.toggle_map_gps)
+        self.btn_gps.pack(side="left", fill="x", expand=True)
+        self.lbl_sync = tk.Label(m, text="", bg=CLEAR, fg=MUTE, font=("Segoe UI", 9),
+                                 anchor="w", justify="left", wraplength=wrap)
+        # в игре вместо всего этого одна короткая строка
+        self.mini = tk.Frame(m, bg=CLEAR)
+        self.mini_dot = tk.Label(self.mini, text="●", bg=CLEAR, font=("Segoe UI", 8))
+        self.mini_dot.pack(side="left")
+        self.mini_keys = tk.Label(self.mini, bg=CLEAR, fg=MUTE, font=("Segoe UI", 8))
+        self.mini_keys.pack(side="left")
+
+        # раздел 2: настройки
+        st = self.page_settings = tk.Frame(self.body, bg=CLEAR)
+        self.checks = {}
+        for key, text in (("auto", "Автоанализ при наведении"),
+                          ("only_dayz", "Работать только в игре"),
+                          ("hud", "Всегда показывать панель в игре"),
+                          ("shared", "Цены из общей таблицы")):
+            b = self.button(st, "", lambda k=key: self.flip(k), anchor="w")
+            b.pack(fill="x", pady=(0, 3))
+            self.checks[key] = (b, text)
+        row = tk.Frame(st, bg=BTN)
+        row.pack(fill="x", pady=(0, 3))
+        self.lbl_delay = tk.Label(row, bg=BTN, fg=INK, font=("Segoe UI", 9), padx=8, pady=4)
+        self.lbl_delay.pack(side="left")
+        self.button(row, " + ", lambda: self.add_delay(100)).pack(side="right")
+        self.button(row, " − ", lambda: self.add_delay(-100)).pack(side="right")
+        row = tk.Frame(st, bg=BTN)
+        row.pack(fill="x", pady=(0, 3))
+        self.lbl_edge = tk.Label(row, bg=BTN, fg=INK, font=("Segoe UI", 9), padx=8, pady=4)
+        self.lbl_edge.pack(side="left")
+        self.button(row, " + ", lambda: self.add_edge(5)).pack(side="right")
+        self.button(row, " − ", lambda: self.add_edge(-5)).pack(side="right")
+        self.lbl_hold = {}
+        for key in HOLD:
+            row = tk.Frame(st, bg=BTN)
+            row.pack(fill="x", pady=(0, 3))
+            self.lbl_hold[key] = tk.Label(row, bg=BTN, fg=INK, font=("Segoe UI", 9), padx=8, pady=4)
+            self.lbl_hold[key].pack(side="left")
+            self.button(row, " + ", lambda k=key: self.add_hold(k, 1)).pack(side="right")
+            self.button(row, " − ", lambda k=key: self.add_hold(k, -1)).pack(side="right")
+        row = tk.Frame(st, bg=CLEAR)
+        row.pack(fill="x", pady=(0, 3))
+        self.button(row, "Обновить сейчас", self.ask_sync).pack(
+            side="left", fill="x", expand=True, padx=(0, 3))
+        self.button(row, "Открыть таблицу", self.open_sheet).pack(
+            side="left", fill="x", expand=True)
+        row = self.row_json = tk.Frame(st, bg=CLEAR)
+        row.pack(fill="x", pady=(0, 3))
+        self.button(row, "Загрузить свой JSON…", self.load_json, anchor="w").pack(
+            side="left", fill="x", expand=True, padx=(0, 3))
+        self.btn_sample = self.button(row, "Показать пример", self.flip_json)
+        self.btn_sample.pack(side="left")
+        self.json_box = tk.Frame(st, bg=CLEAR)
+        tk.Label(self.json_box, text=SAMPLE_JSON, bg=BTN, fg=INK, font=("Consolas", 9), padx=8,
+                 pady=6, anchor="w", justify="left").pack(fill="x")
+        tk.Label(self.json_box, text=SAMPLE_HELP, bg=CLEAR, fg=MUTE, font=("Segoe UI", 9),
+                 anchor="w", justify="left", wraplength=wrap).pack(fill="x")
+        self.btn_copy = self.button(self.json_box, "Скопировать пример", self.copy_json, anchor="w")
+        self.btn_copy.pack(fill="x", pady=(3, 0))
+        self.lbl_prices = tk.Label(st, bg=CLEAR, fg=MUTE, font=("Segoe UI", 9),
+                                   anchor="w", justify="left", wraplength=wrap)
+        self.lbl_prices.pack(fill="x")
+        from version import APP_VERSION
+        self.lbl_update = tk.Label(st, text=f"Версия {APP_VERSION}. Обновления ставятся сами при следующем запуске.",
+                                   bg=CLEAR, fg=MUTE, font=("Segoe UI", 9),
+                                   anchor="w", justify="left", wraplength=wrap)
+        self.lbl_update.pack(fill="x", pady=(3, 0))
+        self.button(st, "Выключить программу", self.quit, fg=ACC,
+                    anchor="w").pack(fill="x", pady=(3, 0))
+        self.btn_wipe = self.button(st, WIPE_TEXT, self.wipe, fg=MUTE, anchor="w")
+        self.btn_wipe.pack(fill="x", pady=(3, 0))
+
+        # раздел 3: клавиши
+        kp = self.page_keys = tk.Frame(self.body, bg=CLEAR)
+        self.key_btn = {}
+        for act, title in KEY_TITLES.items():
+            row = tk.Frame(kp, bg=CLEAR)
+            row.pack(fill="x", pady=(0, 3))
+            tk.Label(row, text=title, bg=BTN, fg=INK, font=("Segoe UI", 9), padx=8, pady=4,
+                     anchor="w").pack(side="left", fill="x", expand=True, padx=(0, 3))
+            b = self.button(row, "", lambda a=act: self.start_capture(a))
+            b.config(width=13)
+            b.pack(side="left")
+            self.key_btn[act] = b
+        self.lbl_keys = tk.Label(kp, bg=CLEAR, fg=MUTE, font=("Segoe UI", 9), anchor="w",
+                                 justify="left", wraplength=wrap)
+        self.lbl_keys.pack(fill="x")
+        self.button(kp, "Вернуть обычные клавиши", self.reset_keys,
+                    anchor="w").pack(fill="x", pady=(3, 0))
+
+        # раздел 4: вид
+        lk = self.page_look = tk.Frame(self.body, bg=CLEAR)
+        self.lbl_clear, self.swatch, self.fixed = {}, {}, set()
+        for key in CLEAR_TITLES:
+            row = tk.Frame(lk, bg=BTN)
+            row.pack(fill="x", pady=(0, 3))
+            self.lbl_clear[key] = tk.Label(row, bg=BTN, fg=INK, font=("Segoe UI", 9), padx=8, pady=4)
+            self.lbl_clear[key].pack(side="left")
+            self.button(row, " + ", lambda k=key: self.add_clear(k, 5)).pack(side="right")
+            self.button(row, " − ", lambda k=key: self.add_clear(k, -5)).pack(side="right")
+        for role, title in COLOR_TITLES.items():
+            row = tk.Frame(lk, bg=CLEAR)
+            row.pack(fill="x", pady=(0, 3))
+            self.button(row, title, lambda r=role: self.pick(r), anchor="w").pack(
+                side="left", fill="x", expand=True, padx=(0, 3))
+            b = self.swatch[role] = tk.Label(row, width=6, font=("Segoe UI", 9), pady=4,
+                                             cursor="hand2")
+            b.bind("<ButtonRelease-1>", lambda e, r=role: self.pick(r))
+            b.pack(side="left")
+            self.fixed.add(b)
+        self.palette = tk.Frame(lk, bg=CLEAR)
+        for n, color in enumerate(PALETTE):
+            b = tk.Label(self.palette, bg=color, width=3, font=("Segoe UI", 8), cursor="hand2")
+            b.bind("<ButtonRelease-1>", lambda e, c=color: self.set_color(c))
+            b.grid(row=n // 9, column=n % 9, padx=1, pady=1, sticky="ew")
+            self.palette.columnconfigure(n % 9, weight=1)
+            self.fixed.add(b)
+        self.lbl_look = tk.Label(lk, bg=CLEAR, fg=MUTE, font=("Segoe UI", 9), anchor="w",
+                                 justify="left", wraplength=wrap)
+        self.lbl_look.pack(fill="x")
+        self.button(lk, "Вернуть обычный вид", self.reset_look,
+                    anchor="w").pack(fill="x", pady=(3, 0))
+        self.hint = tk.Label(f, bg=CLEAR,
+                             fg=MUTE, font=("Segoe UI", 9), anchor="w")
+
+        self.prices_info()
+        self.layout()
+        self.set_tab("main")
+        self.hold_last()
+        for w in (self.back, self.panel):
+            self.make_draggable(w)
+
+    def button(self, parent, text, cmd, fg=None, anchor="center"):
+        """Кнопка в стиле оверлея."""
+        b = tk.Label(parent, text=text, bg=BTN, fg=fg or INK, font=("Segoe UI", 9), padx=8, pady=4,
+                     anchor=anchor, cursor="hand2")
+        b.bind("<Enter>", lambda e: b.config(bg=BTN_HOT))
+        b.bind("<Leave>", lambda e: b.config(bg=self.button_bg(b)))
+        b.bind("<ButtonRelease-1>", lambda e: cmd()
+               if 0 <= e.x < b.winfo_width() and 0 <= e.y < b.winfo_height() else None)
+        return b
+
+    def button_bg(self, b):
+        return BTN_ON if b is self.tab_btn.get(self.tab) else BTN
+
+    def set_tab(self, tab):
+        self.tab = tab
+        self.capture = None
+        self.keys_info()
+        self.picking = None
+        self.palette.pack_forget()
+        self.flip_json(False)
+        pages = {"main": self.page_main, "settings": self.page_settings, "keys": self.page_keys,
+                 "look": self.page_look}
+        for page in pages.values():
+            page.pack_forget()
+        pages[tab].pack(fill="x")
+        self.refresh()
+
+    def layout(self):
+        """В игре — только находка и строка клавиш, в меню — всё подробно."""
+        for w in (self.lbl_last, self.lbl_status, self.keys_full, self.btn_sync, self.map_row, self.lbl_sync, self.mini):
+            w.pack_forget()
+        full = self.interactive
+        self.inner.config(padx=12 if full else 8, pady=8 if full else 3)
+        self.line.config(width=PANEL_W if full else 1)
+        self.lbl_last.config(font=("Segoe UI", 11 if full else 10, "bold"))
+        if full or not self.last_hidden:
+            self.lbl_last.pack(fill="x")
+        if full:
+            self.lbl_status.pack(fill="x")
+            self.keys_full.pack(fill="x", pady=(4, 0))
+            self.btn_sync.pack(fill="x", pady=(6, 0))
+            if map_bridge:
+                self.map_row.pack(fill="x", pady=(4, 0))
+            self.lbl_sync.pack(fill="x", pady=(2, 0))
+        else:
+            if self.alarm:  # серьёзное сообщение не прячем
+                self.lbl_status.pack(fill="x")
+            self.mini.pack(fill="x")
+        self.body.pack_configure(pady=(6, 0) if full else 0)
+
+    def refresh(self):
+        """Привести надписи панели в соответствие с настройками."""
+        on = self.cfg["auto"]
+        self.mini_dot.config(text="●" if on else "○", fg=OK if on else ACC)
+        k = {a: v[1] for a, v in self.cfg["keys"].items()}
+        self.mini_keys.config(text=f"{k['cursor']} · {k['center']} · {k['auto']} · "
+                                   f"{k['panel']} меню")
+        self.keys_full.config(text=f"{k['cursor']} под курсором · {k['center']} на земле · "
+                                   f"{k['auto']} авто · {k['sync']} цены")
+        self.hint.config(text=f"Левый Shift + мышка — двигать · {k['panel']} — закрыть")
+        for act, b in self.key_btn.items():
+            b.config(text="нажмите…" if self.capture == act else k[act],
+                     fg=WARN if self.capture == act else INK)
+        for key, (b, text) in self.checks.items():
+            b.config(text=("☑  " if self.cfg[key] else "☐  ") + text)
+        self.lbl_delay.config(text=f"Задержка наведения: {self.cfg['hover_ms']} мс")
+        for key, title in CLEAR_TITLES.items():
+            self.lbl_clear[key].config(text=f"{title}: {self.cfg['clear'][key]}%")
+        now = {"bg": BG, "ink": INK, "ok": OK, "acc": ACC, "warn": WARN, "mute": MUTE}
+        for role, b in self.swatch.items():
+            b.config(bg=now[role], text="▼" if self.picking == role else "",
+                     fg="#000000" if contrast(now[role], "#000000") > 5 else "#ffffff")
+        self.lbl_look.config(text="Выберите цвет из палитры." if self.picking else
+                             "Нажмите на строку с цветом, чтобы сменить его.")
+        self.lbl_edge.config(text=f"Отступ панели от края: {self.cfg['edge']}")
+        for key, title in (("popup_s", "Табличка у предмета"), ("panel_s", "Цена на панели")):
+            sec = self.cfg[key]
+            self.lbl_hold[key].config(text=f"{title}: " + (f"{sec} сек" if sec else "не убирать"))
+        for b in self.tab_btn.values():
+            b.config(bg=self.button_bg(b))
+
+    def prices_info(self, text=None, color=None):
+        color = color or MUTE
+        if not text:
+            kind = ("сохранённая копия общей таблицы" if self.cfg["shared"] and store.read(SHARED)
+                    else "ваш файл цен" if FROZEN and store.read("prices")
+                    else "встроенные цены")
+            text = f"{len(self.book.rows)} строк: {kind}"
+        self.lbl_prices.config(fg=color, text=text)
+        self.lbl_sync.config(fg=color, text=text)
+
+    def wipe(self):
+        """Перед удалением программы: первый щелчок спрашивает, второй стирает."""
+        if not self.wipe_armed:
+            self.wipe_armed = True
+            self.btn_wipe.config(text="Точно? Нажмите ещё раз, чтобы стереть", fg=ACC)
+            self.root.after(4000, self.wipe_cancel)
+            return
+        try:
+            store.wipe()
+        except OSError as e:
+            log(f"wipe: {e}")
+            self.wipe_cancel()
+            self.prices_info("Не удалось стереть данные из реестра", ACC)
+            return
+        self.wiped = True  # до закрытия ничего больше не записывать
+        self.quit()
+        try:
+            LOG.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def wipe_cancel(self):
+        self.wipe_armed = False
+        if not self.wiped:
+            self.btn_wipe.config(text=WIPE_TEXT, fg=MUTE)
+
+    def flip(self, key):
+        self.cfg[key] = not self.cfg[key]
+        self.save()
+        if key == "shared":
+            self.book = load_prices(self.cfg["shared"])
+            self.shared_rows = None
+            self.prices_info()
+            if self.cfg["shared"]:
+                self.ask_sync()
+
+    # ---------- общая таблица ----------
+    def ask_sync(self):
+        if not self.cfg["shared"]:
+            self.flip("shared")  # просят цены из таблицы — значит, включаем её
+        self.prices_info("Проверяю общую таблицу…")
+        self.sync_now.set()
+
+    def open_sheet(self):
+        # через проводник: браузер откроется с обычными правами, а не администратора
+        subprocess.Popen(["explorer.exe", shared.SHEET_URL])
+
+    def sync_loop(self):
+        """Фоновый поток: раз в минуту забирает общую таблицу."""
+        while True:
+            if self.cfg["shared"]:
+                now = self.shared_rows
+                size = len(now) if now else (len(self.book.rows) if store.read(SHARED) else 0)
+                rows, msg, ok = fetch_shared(size)
+                words = fetch_words() if rows is not None else None
+                self.q.put(("shared", rows, msg, ok, words))
+            self.sync_now.wait(SYNC_SECONDS)
+            self.sync_now.clear()
+
+    def take_shared(self, rows, msg, ok, words=None):
+        if self.wiped or not self.cfg["shared"]:
+            return  # выключили, пока скачивалось
+        if rows is not None and rows != self.shared_rows:
+            self.book = PriceBook(rows)
+            self.shared_rows = rows
+            self.last_sig = None
+            try:
+                store.write(SHARED, json.dumps(rows, ensure_ascii=False))
+            except OSError as e:
+                log(f"shared: {e}")
+        if words is not None and words != self.words:
+            self.words = words
+            try:
+                store.write("words", json.dumps(words, ensure_ascii=False))
+            except OSError as e:
+                log(f"words: {e}")
+        if self.sync_loud:  # обновляли клавишей — ответить прямо на панели
+            self.sync_loud = False
+            self.say(f"Цены обновлены: {len(rows)}" if rows is not None else msg.split(":")[0],
+                     OK if rows is not None else ACC)
+        self.prices_info(msg, OK if ok else WARN)
+
+    def add_delay(self, d):
+        self.cfg["hover_ms"] = max(200, min(self.cfg["hover_ms"] + d, 2000))
+        self.save()
+
+    # ---------- вид ----------
+    def opacity(self, what):
+        return max(1 - self.cfg["clear"][what] / 100, 0.01)  # при 0 мышка проходит насквозь
+
+    def set_alpha(self):
+        self.back.attributes("-alpha", self.opacity("menu" if self.interactive else "panel"))
+        self.win.attributes("-alpha", self.opacity("popup"))
+
+    def add_clear(self, key, d):
+        self.cfg["clear"][key] = max(0, min(self.cfg["clear"][key] + d, CLEAR_MAX[key]))
+        self.save()
+        self.set_alpha()
+        if self.look_job:
+            self.root.after_cancel(self.look_job)
+            self.look_job = None
+        if key == "panel":  # показать на самом меню, какой будет панель в игре
+            self.back.attributes("-alpha", self.opacity("panel"))
+            self.look_job = self.root.after(1500, self.set_alpha)
+        elif key == "popup":
+            self.show_sample()
+
+    def pick(self, role):
+        self.picking = None if self.picking == role else role
+        if self.picking:
+            self.palette.pack(fill="x", pady=(0, 3), before=self.lbl_look)
+        else:
+            self.palette.pack_forget()
+        self.refresh()
+
+    def set_color(self, color):
+        if self.picking:
+            self.cfg["colors"][self.picking] = color
+            self.repaint()
+
+    def reset_look(self):
+        self.cfg["colors"] = {}
+        self.cfg["clear"] = dict(DEFAULTS["clear"])
+        self.set_alpha()
+        self.repaint()
+
+    def repaint(self):
+        """Сменить цвета у всего, что уже нарисовано."""
+        names = ("PANEL_BG", "BG", "CLEAR", "BTN", "BTN_HOT", "BTN_ON", "INK", "OK", "ACC", "WARN", "MUTE")
+        new = theme(self.cfg["colors"])
+        swap = {globals()[n]: new[n] for n in names}
+        globals().update(new)
+
+        def walk(w):
+            if w not in self.fixed:
+                for opt in ("bg", "fg", "highlightbackground"):
+                    try:
+                        old = str(w.cget(opt))
+                    except tk.TclError:
+                        continue
+                    if old in swap:
+                        w.config(**{opt: swap[old]})
+            for c in w.winfo_children():
+                walk(c)
+        for w in (self.back, self.panel, self.win):
+            walk(w)
+        self.panel.attributes("-transparentcolor", CLEAR)
+        self.save()
+        self.show_sample()
+
+    def show_sample(self):
+        """Образец таблички рядом с меню — чтобы видеть, что получается."""
+        if not self.interactive:
+            return
+        for w in self.frame.winfo_children():
+            w.destroy()
+        for text, fg, size in (("AR-15", INK, 12), ("Сержант: " + fmt(15000) + "   9x3", OK, 11),
+                               ("Нет в таблице цен", ACC, 11), ("цена не указана", WARN, 11),
+                               ("Так выглядит табличка", MUTE, 9)):
+            tk.Label(self.frame, text=text, bg=BG, fg=fg, anchor="w",
+                     font=("Segoe UI", size, "bold" if size == 12 else "normal")).pack(fill="x")
+        self.win.update_idletasks()
+        w, area = self.win.winfo_reqwidth(), self.area()
+        x = self.panel.winfo_x() + self.panel.winfo_width() + 12
+        if x + w > area[0] + area[2]:
+            x = self.panel.winfo_x() - w - 12
+        self.win.geometry(f"+{x}+{self.panel.winfo_y()}")
+        self.sample_until = time.time() + 5
+        self.win.deiconify()
+        self.win.lift()
+        make_overlay(self.win)
+        if self.hide_job:
+            self.root.after_cancel(self.hide_job)
+        self.hide_job = self.root.after(5000, self.win.withdraw)
+
+    def add_edge(self, d):
+        self.cfg["edge"] = max(0, min(self.cfg["edge"] + d, EDGE_MAX))
+        self.save()
+        if self.edge_job:
+            self.root.after_cancel(self.edge_job)
+        # панель сдвигается чуть погодя, чтобы кнопка не убегала из-под мышки
+        self.edge_job = self.root.after(700, self.apply_edge)
+
+    def apply_edge(self):
+        self.edge_job = None
+        self.edge = self.cfg["edge"]
+        self.place_panel()
+
+    def add_hold(self, key, d):
+        steps = HOLD[key]
+        i = steps.index(self.cfg[key]) + d
+        self.cfg[key] = steps[max(0, min(i, len(steps) - 1))]
+        self.save()
+        if key == "panel_s":
+            self.hold_last()
+
+    def say(self, text, fg):
+        """Главная строка панели: что нашлось."""
+        self.lbl_last.config(text=text, fg=fg)
+        self.hold_last()
+
+    def hold_last(self):
+        """Показать находку на панели и завести время, когда её убрать."""
+        if self.last_job:
+            self.root.after_cancel(self.last_job)
+            self.last_job = None
+        if self.last_hidden:
+            self.last_hidden = False
+            self.layout()
+        if self.cfg["panel_s"]:
+            self.last_job = self.root.after(self.cfg["panel_s"] * 1000, self.drop_last)
+
+    def drop_last(self):
+        self.last_job = None
+        self.last_hidden = True
+        self.layout()
+
+    # ---------- клавиши ----------
+    def on_key(self, e):
+        """Все нажатия на клавиатуре (отдельный поток): только ставит команды в очередь."""
+        try:
+            code = (e.scan_code, bool(e.is_keypad))
+            down = e.event_type == "down"
+            if down and code in self.held:
+                return  # автоповтор
+            (self.held.add if down else self.held.discard)(code)
+            if not down and code == self.skip_up:
+                self.skip_up = None
+                return
+            if self.capture:
+                if down:
+                    self.skip_up = code  # отпускание этой же клавиши — не команда
+                    self.q.put(("key", *code, e.name))
+                return
+            if down and code[0] == 15:  # Tab закрывает инвентарь — табличка больше не нужна
+                self.q.put("tab")
+            for act, v in self.cfg["keys"].items():
+                # у стандартных клавиш третьего числа нет: «/» работает и на цифровом блоке
+                if v[0] != code[0] or (len(v) == 3 and bool(v[2]) != code[1]):
+                    continue
+                # меню — на отпускание, иначе игра не узнает, что клавишу отпустили
+                if (act == "panel") != down:
+                    self.q.put("toggle" if act == "auto" else act)
+                return
+        except Exception as ex:
+            log(f"key: {ex}")
+
+    def keys_info(self, text=None, color=None):
+        color = color or MUTE
+        self.lbl_keys.config(fg=color, text=text or "Нажмите на кнопку справа, затем на клавишу.")
+
+    def start_capture(self, act):
+        self.capture = None if self.capture == act else act
+        self.keys_info("Нажмите новую клавишу. Esc — отмена." if self.capture else None, WARN
+                       if self.capture else MUTE)
+        self.refresh()
+
+    def take_key(self, scan, keypad, name):
+        act, self.capture = self.capture, None
+        if not act:
+            return
+        keys = self.cfg["keys"]
+        title = key_title(scan, name, keypad)
+        busy = next((a for a, v in keys.items() if a != act and v[0] == scan
+                     and (len(v) == 2 or bool(v[2]) == keypad)), None)
+        if scan == 1:
+            self.keys_info()
+        elif scan in BAD_SCANS:
+            self.keys_info(f"{BAD_SCANS[scan]} назначить нельзя, выберите другую.", ACC)
+        elif busy:
+            self.keys_info(f"{title} уже занята: «{KEY_TITLES[busy]}».", ACC)
+        else:
+            self.cfg["keys"] = {**keys, act: [scan, title, keypad]}
+            self.keys_info(f"Готово: «{KEY_TITLES[act]}» — {title}", OK)
+            self.save()
+            return
+        self.refresh()
+
+    def reset_keys(self):
+        self.capture = None
+        self.cfg["keys"] = good_keys(KEYS)
+        self.keys_info("Обычные клавиши возвращены.", OK)
+        self.save()
+
+    def flip_json(self, show=None):
+        """Показать или спрятать пример файла цен."""
+        show = not self.json_box.winfo_manager() if show is None else show
+        self.btn_sample.config(text="Скрыть пример" if show else "Показать пример")
+        self.btn_copy.config(text="Скопировать пример")
+        if show:
+            self.json_box.pack(fill="x", pady=(0, 3), after=self.row_json)
+        else:
+            self.json_box.pack_forget()
+
+    def copy_json(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(SAMPLE_JSON)
+        self.btn_copy.config(text="Скопировано — вставьте в Блокнот (Ctrl+V)")
+
+    def load_json(self):
+        self.dialog = True
+        try:
+            path = filedialog.askopenfilename(
+                parent=self.panel, title="Новая таблица цен",
+                filetypes=[("Таблица цен JSON", "*.json")])
+        finally:
+            self.dialog = False
+            self.opened_at = time.time()
+        if path:
+            self.use_prices(path)
+
+    def use_prices(self, path):
+        try:
+            self.book = install_prices(path)
+            self.last_sig = None
+            note = ""
+            if self.cfg["shared"]:  # иначе общая таблица тут же заменила бы этот файл
+                self.cfg["shared"] = False
+                self.save()
+                note = " Общая таблица выключена."
+            self.prices_info(f"Загружено: {len(self.book.rows)} строк.{note}", OK)
+        except ValueError as e:
+            self.prices_info(f"Не загружено: {e}. Цены остались прежние.", ACC)
+        except OSError as e:
+            log(f"prices: {e}")
+            self.prices_info("Не удалось сохранить новые цены.", ACC)
+
+    def save(self):
+        if self.wiped:
+            return
+        self.refresh()
+        try:
+            store.write("settings", json.dumps(self.cfg, ensure_ascii=False))
+        except Exception as e:
+            log(f"settings: {e}")
+
+    def status(self, text, color=None):
+        color = color or MUTE
+        self.lbl_status.config(text=text, fg=color)
+        if self.alarm != (color == ACC):
+            self.alarm = color == ACC
+            self.layout()
+
+    # ---------- перетаскивание с левым Shift ----------
+    def make_draggable(self, w):
+        w.bindtags(("Drag",) + w.bindtags())
+        for c in w.winfo_children():
+            self.make_draggable(c)
+        self.root.bind_class("Drag", "<Button-1>", self.drag_start)
+        self.root.bind_class("Drag", "<B1-Motion>", self.drag_move)
+        self.root.bind_class("Drag", "<ButtonRelease-1>", self.drag_end)
+
+    def left_shift(self, e=None):
+        """Левый Shift: спрашиваем Windows, а если не ответила — событие мыши."""
+        return bool(user32.GetAsyncKeyState(0xA0) & 0x8000) or bool(e and e.state & 1)
+
+    def drag_start(self, e):
+        self.swallow = False
+        if not (self.interactive or self.movable) or not self.left_shift(e):
+            return None
+        x, y = cursor_pos()
+        self.drag = (x - self.panel.winfo_x(), y - self.panel.winfo_y())
+        self.swallow = True  # это перетаскивание, а не нажатие кнопки
+        self.drag_tick()
+        return "break"
+
+    def drag_tick(self):
+        """Панель идёт за курсором, пока зажата кнопка мыши. Положение берётся у Windows:
+        в игре события движения до окна доходят не всегда."""
+        if not self.drag:
+            return
+        x, y = cursor_pos()
+        gx, gy = self.area()[:2]
+        self.anchor(x - self.drag[0] - gx, y - self.drag[1] - gy)
+        self.place_panel()
+        if (user32.GetAsyncKeyState(1) | user32.GetAsyncKeyState(2)) & 0x8000:
+            self.root.after(10, self.drag_tick)
+        else:
+            self.drag_stop()
+
+    def drag_stop(self):
+        if self.drag:
+            self.drag = None
+            self.save()  # место запоминается навсегда
+
+    def drag_move(self, e):
+        return "break" if self.swallow else None
+
+    def drag_end(self, e):
+        if not self.swallow:
+            return None
+        self.swallow = False
+        self.drag_stop()
+        return "break"
+
+    def watch_shift(self):
+        """Без меню: Shift над панелью делает её подвижной, фокус остаётся у игры."""
+        try:
+            x, y = cursor_pos()
+            w = self.panel
+            on = bool(not self.interactive and w.winfo_viewable()
+                      and (self.drag or (self.left_shift() and not world_view()
+                           and 0 <= x - w.winfo_rootx() < w.winfo_width()
+                           and 0 <= y - w.winfo_rooty() < w.winfo_height())))
+            if on != self.movable:
+                self.movable = on
+                if w.winfo_viewable():
+                    self.panel_mode()
+        except Exception as e:
+            log(f"shift: {e}")
+        self.root.after(40, self.watch_shift)
+
+    def panel_mode(self):
+        for w in (self.back, self.panel):
+            make_overlay(w, not (self.interactive or self.movable), not self.interactive)
+
+    # ---------- показ панели ----------
+    def area(self):
+        """Окно игры, а без неё (меню открыли из значка у часов) — весь экран."""
+        return self.game or (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+
+    def anchor(self, x, y):
+        """Запомнить место. У края — прижать к нему, иначе запомнить левый верхний угол:
+        он общий у меню и у маленькой панели."""
+        size = self.panel.winfo_reqwidth(), self.panel.winfo_reqheight()
+        for i, (at, own, full) in enumerate(zip((x, y), size, self.area()[2:])):
+            near, far = at - self.edge, full - own - self.edge - at
+            docked = min(near, far) <= SNAP
+            self.cfg["side"][i] = int(docked and far < near)
+            self.cfg["pos"][i] = 0 if docked else int(at)
+
+    def place_panel(self):
+        self.panel.update_idletasks()
+        size = self.panel.winfo_reqwidth(), self.panel.winfo_reqheight()
+        area = self.area()
+        at = []
+        for i, (own, full) in enumerate(zip(size, area[2:])):
+            if self.cfg["side"][i] and self.cfg["pos"][i]:  # прошлая версия: отступ справа
+                self.cfg["pos"][i] = max(1, full - own - self.cfg["pos"][i])
+                self.cfg["side"][i] = 0
+            last = full - own - self.edge
+            want = last if self.cfg["side"][i] else self.cfg["pos"][i]
+            at.append(int(max(0, max(self.edge, min(want, last)))))
+        for win in (self.back, self.panel):
+            win.geometry(f"{size[0]}x{size[1]}+{area[0] + at[0]}+{area[1] + at[1]}")
+
+    def show_panel(self):
+        self.place_panel()
+        if not self.panel.winfo_viewable():
+            for w in (self.back, self.panel):
+                w.deiconify()
+                w.lift()
+            # текст принадлежит подложке, поэтому всегда остаётся над ней
+            user32.SetWindowLongPtrW(hwnd(self.panel), -8, hwnd(self.back))
+        self.panel_mode()
+
+    def hide_panel(self):
+        for w in (self.panel, self.back):
+            w.withdraw()
+
+    def set_interactive(self, on):
+        """Клавиша меню: панель начинает или перестаёт принимать мышку."""
+        self.interactive = on
+        self.opened_at = time.time()
+        self.set_alpha()
+        self.sample_until = 0
+        self.win.withdraw()
+        self.layout()
+        if on:
+            self.win.withdraw()
+            self.tabs.pack(fill="x", before=self.body)
+            self.hint.pack(fill="x", pady=(6, 0))
+            self.refresh()
+            self.show_panel()
+            self.panel.update()
+            take_focus(hwnd(self.panel))  # игра отпустит курсор
+        else:
+            self.drag = None
+            self.tabs.pack_forget()
+            self.hint.pack_forget()
+            self.set_tab("main")
+            back_to_game = is_ours(user32.GetForegroundWindow()) and self.game_hwnd
+            if self.game and self.cfg["hud"]:
+                self.show_panel()
+            else:
+                self.hide_panel()
+            if back_to_game:
+                user32.SetForegroundWindow(self.game_hwnd)
+
+    # ---------- значок у часов ----------
+    def start_tray(self):
+        try:
+            import pystray
+        except ImportError:
+            return  # при запуске через Python значка может не быть, выход — в настройках
+        try:
+            # Включаем тёмную тему для системного меню трея на Windows 10/11
+            ux = ctypes.windll.uxtheme
+            ux[135](2)  # SetPreferredAppMode(ForceDark)
+            ux[136]()   # FlushMenuThemes()
+        except Exception:
+            pass
+        img = Image.new("RGB", (64, 64), PANEL)
+        d = ImageDraw.Draw(img)
+        d.rectangle((2, 2, 61, 61), outline=ACC, width=4)
+        d.line((24, 14, 24, 52), fill=OK, width=6)
+        d.arc((14, 14, 48, 36), 270, 90, fill=OK, width=6)
+        d.line((24, 16, 34, 16), fill=OK, width=6)
+        d.line((14, 34, 34, 34), fill=OK, width=6)
+        d.line((14, 43, 36, 43), fill=OK, width=5)
+        if map_bridge:
+            map_bridge.start_server()
+            map_bridge.open_map()
+        self.tray = pystray.Icon("DayZavrPrices", img, "DayZavr — цены и карта", pystray.Menu(
+            pystray.MenuItem("Настройки", lambda: self.q.put("menu"), default=True),
+            pystray.MenuItem("Открыть карту (2D / 3D)", lambda: map_bridge and map_bridge.open_map()),
+            pystray.MenuItem("Выбрать область мини-карты", lambda: map_bridge and threading.Thread(target=map_bridge.start_gps, kwargs={"reselect": True}, daemon=True).start()),
+            pystray.MenuItem("Выключить", lambda: self.q.put("quit"))))
+
+        def ready(icon):
+            icon.visible = True
+            time.sleep(0.6)
+            try:
+                icon.notify(f"Программа работает. Панель появится в игре, меню — клавиша "
+                            f"{self.cfg['keys']['panel'][1]}", "DayZavr — цены и карта")
+            except Exception:
+                pass
+        self.tray.run_detached(ready)
+
+    # ---------- всплывающее окошко ----------
+    def toggle_map_gps(self):
+        if not map_bridge:
+            return
+        def _run():
+            on = map_bridge.toggle_gps()
+            try:
+                self.root.after(0, lambda: self.btn_gps.config(text="📡  GPS вкл" if on else "📡  Live GPS"))
+            except Exception:
+                pass
+        threading.Thread(target=_run, daemon=True).start()
+
+    def build_popup(self):
+        self.win = tk.Toplevel(self.root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", self.opacity("popup"))
+        self.win.configure(bg=BG)
+        self.frame = tk.Frame(self.win, bg=BG, padx=12, pady=10,
+                              highlightthickness=2, highlightbackground=ACC)
+        self.frame.pack()
+        self.win.withdraw()
+
+    def allowed(self):
+        """Можно ли сейчас работать: игра активна (или ограничение снято)."""
+        if self.interactive:
+            return False
+        return not self.cfg["only_dayz"] or game_rect() is not None
+
+    def watch_game(self):
+        """Всё, что рисуется поверх игры, живёт только пока окно игры активно."""
+        try:
+            rect, front = game_rect(), user32.GetForegroundWindow()
+            if rect:
+                self.game, self.game_hwnd = rect, front
+            elif not (self.interactive and front and is_ours(front)):
+                self.game = None
+            if self.interactive and not self.dialog and not rect and front \
+                    and not is_ours(front) and time.time() - self.opened_at > 1:
+                self.set_interactive(False)  # переключились в другую программу
+            if (not self.allowed() and self.win.winfo_viewable()
+                    and not (self.interactive and time.time() < self.sample_until)):
+                self.win.withdraw()
+            if self.drag or self.dialog:
+                pass
+            elif self.interactive or (self.game and self.cfg["hud"]):
+                self.show_panel()
+            elif self.panel.winfo_viewable():
+                self.hide_panel()
+            w = self.panel
+            OWN_RECTS[:] = [(w.winfo_rootx(), w.winfo_rooty(),
+                             w.winfo_rootx() + w.winfo_width(),
+                             w.winfo_rooty() + w.winfo_height())] if w.winfo_viewable() else []
+        except Exception as e:
+            log(f"overlay: {e}")
+        self.root.after(150, self.watch_game)
+
+    # ---------- наведение ----------
+    def watch_hover(self):
+        try:
+            pos = cursor_pos()
+            dayz_ok = self.allowed()
+            if self.cfg["auto"] and dayz_ok and world_view():
+                # ходим по миру: курсора нет, раз в ~1,5 с смотрим, что в центре экрана
+                if not self.busy and time.time() >= self.next_world:
+                    self.next_world = time.time() + max(1.2, self.cfg["hover_ms"] / 400)
+                    self.start("auto", hide=False)
+                self.root.after(40, self.watch_hover)
+                return
+            if abs(pos[0] - self.last_pos[0]) + abs(pos[1] - self.last_pos[1]) > 6:
+                self.last_pos, self.still_since = pos, time.time()
+            elif (self.cfg["auto"] and not self.busy
+                  and time.time() - self.still_since >= self.cfg["hover_ms"] / 1000
+                  and (self.done_pos is None
+                       or abs(pos[0] - self.done_pos[0]) + abs(pos[1] - self.done_pos[1]) > 20)
+                  and dayz_ok):
+                self.done_pos = pos
+                self.start("auto")
+        except Exception as e:
+            log(f"hover: {e}")
+        self.root.after(40, self.watch_hover)
+
+    # ---------- очередь ----------
+    def poll(self):
+        try:
+            while True:
+                cmd = self.q.get_nowait()
+                if cmd == "toggle":
+                    if not (self.interactive or self.allowed()):
+                        continue  # клавиша нажата в другой программе
+                    self.flip("auto")
+                    self.status("Автоанализ " + ("включён" if self.cfg["auto"] else "выключен"))
+                elif cmd == "tab":
+                    self.tab_at = time.time()
+                    self.win.withdraw()
+                elif cmd == "sync":
+                    if self.interactive or self.allowed():
+                        self.sync_loud = True
+                        self.say("Обновляю цены…", MUTE)
+                        self.ask_sync()
+                elif isinstance(cmd, tuple) and cmd[0] == "key":
+                    self.take_key(*cmd[1:])
+                elif isinstance(cmd, tuple):
+                    self.take_shared(*cmd[1:])
+                elif cmd == "panel":
+                    if self.dialog:
+                        pass  # клавиша нажата в окне выбора файла
+                    elif self.interactive:
+                        self.set_interactive(False)
+                    elif game_rect():
+                        self.set_interactive(True)
+                elif cmd == "menu":
+                    if not self.interactive:
+                        self.set_interactive(True)
+                        self.set_tab("settings")
+                elif cmd in ("map_gps", "map_follow", "map_rot", "map_side", "map_zin", "map_zout"):
+                    if map_bridge:
+                        map_bridge.push_cmd(cmd)
+                elif cmd == "quit":
+                    self.quit()
+                    return
+                elif cmd == "done":
+                    self.show(*self.result)
+                elif self.allowed():
+                    self.done_pos = cursor_pos()
+                    self.last_sig = None
+                    self.start("key" if cmd == "cursor" else cmd)
+        except queue.Empty:
+            pass
+        self.root.after(20, self.poll)
+
+    def start(self, mode, hide=True):
+        self.started = time.time() if not self.busy else self.started
+        if self.busy:
+            return
+        self.busy = True
+        self.popup_was_open = hide and bool(self.win.winfo_viewable())
+        if hide:
+            self.win.withdraw()  # иначе программа прочитает своё же окошко
+        self.status("Распознаю…")
+        threading.Thread(target=self.work, args=(mode,), daemon=True).start()
+
+    def work(self, mode):
+        try:
+            t = time.time()
+            if self.popup_was_open:  # дать своей табличке исчезнуть с экрана
+                time.sleep(0.06)
+            img, pos, focus, where = grab(mode)
+            lines, found, near, ru_near = [], [], [], []
+            tip = box = None
+            heard = []
+            if where == "cursor":
+                for n in range(TOOLTIP_TRIES):
+                    if n:  # подсказка могла ещё не проявиться — новый снимок
+                        time.sleep(0.12)
+                        img2, pos2, focus2, where2 = grab(mode)
+                        if (where2 != "cursor" or abs(pos2[0] - pos[0]) > 20
+                                or abs(pos2[1] - pos[1]) > 20):
+                            break  # мышку увели — этот предмет уже не нужен
+                        if img2.size == img.size and img2.tobytes() == img.tobytes():
+                            if tip:
+                                break  # картинка та же — перечитывать незачем
+                            continue
+                        img, pos, focus = img2, pos2, focus2
+                    tip, found, box = read_tooltip(img, focus, self.book)
+                    if found or (tip and n):  # не нашли — проверить ещё одним снимком
+                        break
+                pos = (pos, (pos[0] - focus[0] + box[0], pos[1] - focus[1] + box[1])
+                       if box else None)
+            if tip:
+                ru_near = [(tip, 0)]
+            if DEBUG:
+                lines = [(g[0], 0) for g in getattr(ocr_lines, "geom", [])]
+            if where == "center":  # предмет на земле
+                found, ru_near = read_world(img, focus, self.book, mode == "auto")
+                heard = [x for x, _ in ru_near if plausible_name(x)]
+            elif not box:  # подсказки нет: окно торговца
+                pic = prepare(img)
+                for lang in OCR_LANGS:
+                    got = ocr_lines(pic, lang, focus)
+                    lines += got
+                    ms = 82
+                    if lang == "ru":
+                        heard = [x for x, _ in near_lines(got, where) if plausible_name(x)]
+                        # без подсказки в инвентаре случайный текст за название не выдаём:
+                        # он виден на панели, но табличка у мышки не выскакивает
+                        if not (where == "cursor" and mode == "auto"):
+                            ru_near = near_lines(got, where)
+                    near = near_lines(lines, where)
+                    # сначала только ближайшая подпись (и её перенос на вторую строку)
+                    found = self.book.match(near[:2], min_score=ms)
+                    if not found and not (near and plausible_name(near[0][0])):
+                        found = self.book.match(near, min_score=ms)
+                    if found:
+                        break
+            if DEBUG:
+                d = (Path(sys.executable).parent if FROZEN else HERE) / "debug"
+                d.mkdir(exist_ok=True)
+                img.save(d / "last.png")
+                (d / "last.txt").write_text(
+                    "\n".join(f"{dist:5d}  {txt}" for txt, dist in lines), encoding="utf-8")
+            seen = [txt for txt, _ in sorted(ru_near, key=lambda x: x[1])
+                    if tip or plausible_name(txt)]  # из подсказки верим и коротким: «Мед»
+            if mode == "auto":  # слова-исключения: ни таблички, ни строки на панели
+                if any(excluded(x, self.words) for x in seen):
+                    seen = []
+                heard = [x for x in heard if not excluded(x, self.words)]
+            close = bool(seen)
+            self.heard = heard
+            self.result = (found, pos, seen, mode, where, close, time.time() - t)
+        except Exception as e:
+            log(traceback.format_exc())
+            self.heard = []
+            self.result = ([], cursor_pos(), [f"Ошибка: {e}"], mode, "cursor", True, 0)
+        finally:
+            self.busy = False
+            self.q.put("done")
+
+    def show(self, found, pos, seen, mode, where, close, took):
+        if mode == "auto" and where == "center" and not found:
+            # идём по миру: надписи без цены — только на панели, табличка не выскакивает
+            if seen:
+                self.say("Нет в таблице: " + seen[0][:60], ACC)
+                self.status("Не найдено")
+            return
+        sig = found[0][0] if found else (seen[0] if seen else "")
+        if found:
+            r0 = found[0][2]
+            best = max((r["sell"] or 0 for r in r0), default=0)
+            unknown = any(r["sell"] == 0 for r in r0)
+            self.say(f"{r0[0]['name'].split(' (')[0]} — "
+                     + (fmt(best) if best else "цена не указана" if unknown else "не берут"),
+                     OK if best else WARN)
+            self.status(f"Найдено за {took:.1f} с")
+        else:
+            if seen or self.heard:
+                self.say("Нет в таблице: " + (seen or self.heard)[0][:60], ACC)
+                self.status("Не найдено")
+            else:
+                self.status("Рядом с курсором нет текста")
+                self.lbl_last.config(fg=MUTE)  # это прошлая находка, не нынешняя
+        if mode == "auto":
+            if not found and not close:
+                return  # рядом с курсором нет текста — молчим
+            if where == "center" and sig == self.last_sig and self.win.winfo_viewable():
+                self.extend_popup()
+                return
+            if where == "center" and sig == self.last_sig:
+                return  # этот предмет уже показывали, он всё ещё перед глазами
+        if not self.allowed() or self.tab_at > self.started:
+            return  # пока распознавали, игру свернули или нажали Tab
+        self.last_sig = sig
+
+        for w in self.frame.winfo_children():
+            w.destroy()
+
+        def L(text, **kw):
+            tk.Label(self.frame, text=text, bg=BG, anchor="w", justify="left", **kw).pack(fill="x")
+
+        if not found:
+            if seen:
+                L(seen[0][:60], fg=INK, font=("Segoe UI", 12, "bold"))
+                L("Нет в таблице цен", fg=ACC, font=("Segoe UI", 11))
+            else:
+                L("Текст не распознан", fg=ACC, font=("Segoe UI", 11, "bold"))
+                L("Наведите курсор на предмет и дождитесь подсказки",
+                  fg=MUTE, font=("Segoe UI", 9))
+        if found and found[0][1] >= 97:
+            found = found[:1]  # уверенное совпадение — без «или, возможно»
+        else:
+            found = [f for f in found if f[1] >= found[0][1] - 6][:2] if found else []
+        for i, (key, score, rows) in enumerate(found):
+            if i:
+                tk.Frame(self.frame, height=1, bg="#323a32").pack(fill="x", pady=6)
+                L("или, возможно:", fg=MUTE, font=("Segoe UI", 9))
+            L(rows[0]["name"].split(" (")[0], fg=INK, font=("Segoe UI", 12, "bold"))
+            notes = []
+            for r in sorted(rows, key=lambda r: -(r["sell"] or -1)):
+                if r["sell"] is None:
+                    txt, col = f"{r['trader']}: не берёт", ACC
+                elif r["sell"] == 0:
+                    txt, col = f"{r['trader']}: цена не указана", WARN
+                else:
+                    txt, col = f"{r['trader']}: {fmt(r['sell'])}", OK
+                extra = f"   {r['size']}" + (f" · вмещает {r['cap']}" if r.get("cap") else "")
+                if len(rows) > 1 and "(" in r["name"]:
+                    extra += "  " + r["name"][r["name"].index("("):]
+                L(txt + extra, fg=col, font=("Segoe UI", 11))
+                if r.get("note") and r["note"] not in notes:
+                    notes.append(r["note"])
+            for n in notes:
+                L(n, fg=WARN, font=("Segoe UI", 10, "bold"))
+            if any(w in key for w in USES_BAR):
+                L("Продаётся только с полной полоской использований",
+                  fg=MUTE, font=("Segoe UI", 9))
+
+        self.win.update_idletasks()
+        x, y = pos
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        w, h = self.win.winfo_reqwidth(), self.win.winfo_reqheight()
+        if where == "cursor" and isinstance(x, tuple):
+            x, y = place_popup(x, y, w, h, sw, sh)
+        x, y = int(min(x, sw - w - 10)), int(min(y, sh - h - 10))
+        self.win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        self.win.deiconify()
+        self.win.lift()
+        make_overlay(self.win)
+        self.extend_popup()
+
+    def extend_popup(self):
+        if self.hide_job:
+            self.root.after_cancel(self.hide_job)
+        self.hide_job = self.root.after(self.cfg["popup_s"] * 1000, self.win.withdraw)
+
+    def quit(self):
+        if map_bridge:
+            try:
+                map_bridge.shutdown()
+            except Exception:
+                pass
+        if self.tray:
+            self.tray.stop()
+        try:
+            keyboard.unhook_all()
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        finally:
+            os._exit(0)  # гарантированно завершаем все потоки и дочерние окна
+
+    def run(self):
+        self.start_tray()
+        threading.Thread(target=self.sync_loop, daemon=True).start()
+        threading.Thread(target=self.check_update, daemon=True).start()
+        self.root.mainloop()
+
+    def check_update(self):
+        try:
+            import updater
+            found = updater.check_and_download()
+        except Exception:
+            log(traceback.format_exc())
+            return
+        if not found:
+            return
+        text = "Обновление скачано. Оно установится при следующем запуске."
+        try:
+            self.lbl_update.config(text=text)
+        except Exception:
+            pass
+        if self.tray:
+            try:
+                self.tray.notify(text, "DayZavr — цены и карта")
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) >= 3 and sys.argv[1] == "--finish-update":
+            import updater
+            updater.finish_update(int(sys.argv[2]))
+        elif len(sys.argv) == 5 and sys.argv[1] == "--check":
+            store.adopt_old_files()
+            self_check(*sys.argv[2:])
+        else:
+            import updater
+            if updater.launch_pending():
+                sys.exit(0)
+            # окна у программы нет, второй запуск легко не заметить
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            mutex = kernel32.CreateMutexW(None, False, "DayZavrPrices-one")
+            if ctypes.get_last_error() == 183:
+                user32.MessageBoxW(None, "Программа уже работает: значок у часов.\n"
+                                         "Панель появится, когда вы вернётесь в игру.",
+                                   "DayZavr — цены", 0x40040)
+            else:
+                store.adopt_old_files()
+                App().run()
+    except Exception:
+        log(traceback.format_exc())
+        try:
+            import tkinter.messagebox as mb
+            mb.showerror("DayZavr — цены", "Ошибка запуска, подробности в log.txt")
+        except Exception:
+            pass
