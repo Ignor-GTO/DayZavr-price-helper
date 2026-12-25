@@ -33,6 +33,9 @@ jobs:
           (Get-Content version.py -Raw) -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$ver`"" | Set-Content version.py -NoNewline
 
       - name: Build
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8
         run: python build_exe.py
 
       - name: Checksum
