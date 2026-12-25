@@ -87,7 +87,7 @@
 
   const UI = Object.assign({
     map: null, base: "3d", places: true, grid: true, tiers: false, tiersOpacity: 70,
-    usages: [], cats: [], events: [], zones: [], side: true, tab: "layers",
+    usages: [], cats: [], events: [], zones: [], folded: [], lootHi: "", side: true, tab: "layers",
   }, store.get("dzmap.ui", {}));
   const saveUI = () => store.set("dzmap.ui", UI);
 
@@ -184,6 +184,7 @@
     buildSideLists();
     applyToggles();
     refreshLoot();
+    restoreLootHi();
     loadMarks();
     if (window.DZMarks) DZMarks.start(D.key);
     onZoom();
@@ -539,22 +540,80 @@
     return i;
   }
 
+  const foldedSet = () => new Set(UI.folded || []);
+  function rememberFold(key, folded) {
+    const next = foldedSet();
+    if (folded) next.add(key); else next.delete(key);
+    UI.folded = [...next];
+    saveUI();
+  }
+  function syncMaster(master, boxes) {
+    if (!master) return;
+    const n = boxes.filter((b) => b.checked).length;
+    master.checked = boxes.length > 0 && n === boxes.length;
+    master.indeterminate = n > 0 && n < boxes.length;
+  }
+  function addFoldHead(parent, title, key, boxes, setAll) {
+    const h = el("h3", "fold");
+    h.dataset.fold = key;
+    h.dataset.foldInit = "1";
+    const lab = el("label", "fold-all");
+    const master = el("input");
+    master.type = "checkbox";
+    master.title = "Включить или выключить всю категорию";
+    lab.append(master);
+    lab.addEventListener("click", (e) => e.stopPropagation());
+    master.addEventListener("change", () => {
+      setAll(master.checked);
+      for (const b of boxes) b.checked = master.checked;
+      syncMaster(master, boxes);
+    });
+    h.append(el("span", "fold-title", title), lab);
+    const body = el("div", "list");
+    parent.append(h, body);
+    const folded = foldedSet().has(key);
+    h.classList.toggle("folded", folded);
+    body.style.display = folded ? "none" : "";
+    h.addEventListener("click", () => {
+      const now = !h.classList.contains("folded");
+      h.classList.toggle("folded", now);
+      body.style.display = now ? "none" : "";
+      rememberFold(key, now);
+    });
+    return { body, master, boxes };
+  }
+
   function buildSideLists() {
     const ev = $("#event-list");
+    const veh = $("#veh-list");
     ev.innerHTML = "";
+    veh.innerHTML = "";
     const names = Object.keys(D.events);
-    for (const grp of Object.keys(EVENT_GROUPS)) {
+    const groupOrder = [...Object.keys(EVENT_GROUPS).filter((g) => g !== "veh"), "veh"];
+    for (const grp of groupOrder) {
       const list = names.filter((n) => ((EVENTS[n] || [])[2] || "other") === grp)
         .sort((a, b) => (EVENTS[a] || [a])[0].localeCompare((EVENTS[b] || [b])[0], "ru"));
       if (!list.length) continue;
-      ev.append(el("div", "note", `<b>${EVENT_GROUPS[grp]}</b>`));
+      const boxes = [];
+      const block = addFoldHead(grp === "veh" ? veh : ev, EVENT_GROUPS[grp], "ev:" + grp, boxes, (on) => {
+        for (const n of list) {
+          setIn(UI.events, n, on);
+          toggleGroup("ev:" + n, on, () => eventLayer(n));
+        }
+      });
       for (const n of list) {
         const [label, icon] = EVENTS[n] || [n, "•"];
-        checkRow(ev, {
+        const cb = checkRow(block.body, {
           label, ico: icon, count: D.events[n].length, on: UI.events.includes(n),
-          change(v) { setIn(UI.events, n, v); toggleGroup("ev:" + n, v, () => eventLayer(n)); },
+          change(v) {
+            setIn(UI.events, n, v);
+            toggleGroup("ev:" + n, v, () => eventLayer(n));
+            syncMaster(block.master, boxes);
+          },
         });
+        boxes.push(cb);
       }
+      syncMaster(block.master, boxes);
     }
     const zl = $("#zone-list");
     zl.innerHTML = "";
@@ -565,11 +624,42 @@
       const [label, color] = TERRITORY[k] || [k, "#ccc"];
       zones.push(["terr:" + k, "Территории: " + label.toLowerCase(), D.territories[k].length, color]);
     }
+    const zoneBoxes = [];
     for (const [k, label, n, color] of zones) {
-      checkRow(zl, {
+      zoneBoxes.push(checkRow(zl, {
         label, count: n, dot: color, on: UI.zones.includes(k),
-        change(v) { setIn(UI.zones, k, v); toggleGroup("zone:" + k, v, () => zoneLayer(k)); },
-      });
+        change(v) {
+          setIn(UI.zones, k, v);
+          toggleGroup("zone:" + k, v, () => zoneLayer(k));
+          syncMaster($("#zones-head .fold-all input"), zoneBoxes);
+        },
+      }));
+    }
+    const zonesHead = $("#tab-layers h3[data-fold='zones']");
+    if (zonesHead) {
+      zonesHead.id = "zones-head";
+      let master = zonesHead.querySelector(".fold-all input");
+      if (!master) {
+        const title = zonesHead.textContent.trim();
+        zonesHead.textContent = "";
+        const lab = el("label", "fold-all");
+        master = el("input");
+        master.type = "checkbox";
+        master.title = "Включить или выключить всю категорию";
+        lab.append(master);
+        lab.addEventListener("click", (e) => e.stopPropagation());
+        zonesHead.append(el("span", "fold-title", title), lab);
+      }
+      master.onchange = () => {
+        for (let i = 0; i < zones.length; i++) {
+          const k = zones[i][0];
+          setIn(UI.zones, k, master.checked);
+          zoneBoxes[i].checked = master.checked;
+          toggleGroup("zone:" + k, master.checked, () => zoneLayer(k));
+        }
+        syncMaster(master, zoneBoxes);
+      };
+      syncMaster(master, zoneBoxes);
     }
 
     const ul = $("#usage-list");
@@ -582,21 +672,19 @@
     if (rest.length) sections.push(["Прочее", rest]);
     for (const [title, list] of sections) {
       if (!list.length) continue;
-      const head = el("div", "note sect", `<b>${esc(title)}</b>`);
-      head.title = "Клик — включить/выключить весь раздел";
-      ul.append(head);
-      const rows = list.map((u) => {
-        const [label, color] = USAGE[u] || [u, "#ccc"];
-        return [u, checkRow(ul, {
-          label, dot: color, count: counts[u], on: UI.usages.includes(u),
-          change(v) { setIn(UI.usages, u, v); refreshLoot(); },
-        })];
-      });
-      head.addEventListener("click", () => {
-        const on = !rows.every(([u]) => UI.usages.includes(u));
-        for (const [u, cb] of rows) { setIn(UI.usages, u, on); cb.checked = on; }
+      const boxes = [];
+      const block = addFoldHead(ul, title, "loot:" + title, boxes, (on) => {
+        for (const u of list) setIn(UI.usages, u, on);
         refreshLoot();
       });
+      for (const u of list) {
+        const [label, color] = USAGE[u] || [u, "#ccc"];
+        boxes.push(checkRow(block.body, {
+          label, dot: color, count: counts[u], on: UI.usages.includes(u),
+          change(v) { setIn(UI.usages, u, v); refreshLoot(); syncMaster(block.master, boxes); },
+        }));
+      }
+      syncMaster(block.master, boxes);
     }
     const cl = $("#cat-list");
     cl.innerHTML = "";
@@ -615,11 +703,23 @@
       if (h.dataset.foldInit || h.textContent.trim() === "Подложка") continue;
       h.dataset.foldInit = "1";
       h.classList.add("fold");
-      h.addEventListener("click", () => {
-        const folded = h.classList.toggle("folded");
-        for (let el = h.nextElementSibling; el && el.tagName !== "H3"; el = el.nextElementSibling) {
-          el.style.display = folded ? "none" : "";
+      if (!h.dataset.fold) h.dataset.fold = "h:" + h.textContent.trim();
+      if (!h.querySelector(".fold-title")) {
+        const title = h.textContent.trim();
+        h.textContent = "";
+        h.append(el("span", "fold-title", title));
+      }
+      const apply = (folded) => {
+        h.classList.toggle("folded", folded);
+        for (let node = h.nextElementSibling; node && node.tagName !== "H3" && node.id !== "veh-list"; node = node.nextElementSibling) {
+          node.style.display = folded ? "none" : "";
         }
+      };
+      apply(foldedSet().has(h.dataset.fold));
+      h.addEventListener("click", () => {
+        const folded = !h.classList.contains("folded");
+        apply(folded);
+        rememberFold(h.dataset.fold, folded);
       });
     }
   }
@@ -683,10 +783,13 @@
     for (const m of marks.filter((m) => norm(m.name || "").includes(n)).slice(0, 6)) {
       out.push({ label: `${m.icon} ${m.name}`, kind: "моя метка", x: m.x, z: m.z, zoom: 5 });
     }
+    for (const it of lootHits(n)) {
+      out.push({ label: it.n, kind: "лут · " + lootBuildings(it).length + " зд.", loot: it });
+    }
     if (!out.length) box.append(el("div", "", '<small>Ничего не найдено</small>'));
     out.forEach((r, i) => {
       const d = el("div", i === 0 ? "sel" : "", `<span>${esc(r.label)}</span><small>${esc(r.kind)}</small>`);
-      d.addEventListener("mousedown", (e) => { e.preventDefault(); goTo(r); });
+      d.addEventListener("mousedown", (e) => { e.preventDefault(); pickSearch(r); });
       box.append(d);
     });
     box.classList.add("on");
@@ -694,6 +797,62 @@
   }
 
   let found = [];
+  function lootHits(n) {
+    const cat = window.DZ_LOOT_CATALOG;
+    if (!cat || !cat.items || n.length < 2) return [];
+    return cat.items.filter((it) => norm(it.n).includes(n) || norm(it.id).includes(n))
+      .sort((a, b) => (norm(a.n).startsWith(n) ? 0 : 1) - (norm(b.n).startsWith(n) ? 0 : 1) || a.n.localeCompare(b.n, "ru"))
+      .slice(0, 8);
+  }
+  function itemSpawnsIn(proto, it) {
+    if (!it.u.some((u) => proto.usage.includes(u))) return false;
+    if (proto.cats.length && !proto.cats.includes(it.c)) return false;
+    return true;
+  }
+  function lootBuildings(it) {
+    const ok = new Set();
+    D.lootProtos.forEach((p, i) => { if (itemSpawnsIn(p, it)) ok.add(i); });
+    return D.loot.filter((at) => ok.has(at[2]));
+  }
+  let lootHiLayer = null;
+  function clearLootHi(forget) {
+    if (lootHiLayer && map) map.removeLayer(lootHiLayer);
+    lootHiLayer = null;
+    if (forget) { UI.lootHi = ""; saveUI(); }
+  }
+  function highlightLoot(it, move) {
+    if (!map || !it) return;
+    clearLootHi(false);
+    const pts = lootBuildings(it);
+    lootHiLayer = L.layerGroup();
+    const renderer = L.canvas({ padding: 0.4 });
+    const bounds = [];
+    for (const at of pts) {
+      const mk = L.circleMarker(toLL(at[0], at[1]), {
+        renderer, radius: 11, color: "#fff4c8", weight: 3, opacity: 1,
+        fillColor: "#ff7a2f", fillOpacity: 0.95, proto: D.lootProtos[at[2]], at,
+      });
+      mk.on("click", (e) => { L.DomEvent.stop(e); openBuildingPanel(D.lootProtos[at[2]], at); });
+      mk.addTo(lootHiLayer);
+      bounds.push(toLL(at[0], at[1]));
+    }
+    lootHiLayer.addTo(map);
+    UI.lootHi = it.id;
+    saveUI();
+    $("#search-results").classList.remove("on");
+    $("#search").blur();
+    if (move && bounds.length) map.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 5 });
+    toast(pts.length ? `${it.n}: подсвечено зданий ${pts.length}` : `${it.n}: на этой карте не появляется`);
+  }
+  function restoreLootHi() {
+    if (!UI.lootHi || !window.DZ_LOOT_CATALOG) return;
+    const it = DZ_LOOT_CATALOG.items.find((x) => x.id === UI.lootHi);
+    if (it) highlightLoot(it, false);
+  }
+  function pickSearch(r) {
+    if (r.loot) highlightLoot(r.loot, true);
+    else { clearLootHi(true); goTo(r); }
+  }
   function goTo(r) {
     map.flyTo(toLL(r.x, r.z), Math.max(map.getZoom(), r.zoom), { duration: 0.8 });
     const p = L.marker(toLL(r.x, r.z), { icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<div class="pulse"></div>' }), interactive: false }).addTo(map);
@@ -1180,8 +1339,8 @@
     s.addEventListener("focus", () => { if (s.value) found = searchResults(s.value); });
     s.addEventListener("blur", () => setTimeout(() => $("#search-results").classList.remove("on"), 150));
     s.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && found.length) goTo(found[0]);
-      if (e.key === "Escape") { s.value = ""; $("#search-results").classList.remove("on"); s.blur(); }
+      if (e.key === "Enter" && found.length) pickSearch(found[0]);
+      if (e.key === "Escape") { s.value = ""; $("#search-results").classList.remove("on"); s.blur(); clearLootHi(true); }
     });
 
     $("#mark-center").addEventListener("click", () => { const c = map.getCenter(); addMark(c.lng, c.lat); });

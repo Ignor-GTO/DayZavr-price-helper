@@ -845,26 +845,96 @@ function gotoHits(q) {
       return as - bs || a.name.localeCompare(b.name, 'ru');
     }).slice(0, 12);
 }
+function lootHits3(q) {
+  const n = normPlace(q);
+  const cat = window.DZ_LOOT_CATALOG;
+  if (!cat || !cat.items || n.length < 2 || !MAP_DATA) return [];
+  return cat.items.filter((it) => normPlace(it.n).includes(n) || normPlace(it.id).includes(n))
+    .sort((a, b) => (normPlace(a.n).startsWith(n) ? 0 : 1) - (normPlace(b.n).startsWith(n) ? 0 : 1) || a.n.localeCompare(b.n, 'ru'))
+    .slice(0, 8);
+}
+function itemSpawnsIn3(proto, it) {
+  if (!it.u.some((u) => proto.usage.includes(u))) return false;
+  if (proto.cats.length && !proto.cats.includes(it.c)) return false;
+  return true;
+}
+function lootBuildings3(it) {
+  if (!MAP_DATA || !MAP_DATA.loot || !MAP_DATA.lootProtos) return [];
+  const ok = new Set();
+  MAP_DATA.lootProtos.forEach((p, i) => { if (itemSpawnsIn3(p, it)) ok.add(i); });
+  return MAP_DATA.loot.filter((at) => ok.has(at[2]));
+}
+let lootHiPts = null;
+let lootHiPins = [];
+function clearLootHi3(forget) {
+  if (lootHiPts) {
+    scene.remove(lootHiPts);
+    lootHiPts.geometry.dispose();
+    lootHiPts.material.dispose();
+    lootHiPts = null;
+  }
+  for (const pin of lootHiPins) pin.el.remove();
+  lootHiPins = [];
+  if (forget) { F.lootHi = ''; saveUIState(); }
+}
+function highlightLoot3(it, move) {
+  if (!it || !MAP_DATA) return;
+  clearLootHi3(false);
+  const pts = lootBuildings3(it);
+  const pos = [];
+  for (const at of pts) pos.push(at[0], groundY(at[0], at[1]) + 10, -at[1]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  lootHiPts = new THREE.Points(g, new THREE.PointsMaterial({
+    color: 0xffb347, size: 16, sizeAttenuation: false, depthTest: false, transparent: true, opacity: 0.95,
+  }));
+  lootHiPts.renderOrder = 8;
+  lootHiPts.frustumCulled = false;
+  scene.add(lootHiPts);
+  for (const at of pts) {
+    const el = document.createElement('div');
+    el.className = 'm-pin m-loot m-loot-hi';
+    el.textContent = '●';
+    el.style.display = 'none';
+    markerLayer.appendChild(el);
+    lootHiPins.push({ x: at[0], y: groundY(at[0], at[1]) + 14, z: -at[1], el, maxD: 60000 });
+  }
+  F.lootHi = it.id;
+  saveUIState();
+  $('goto-results').classList.remove('on');
+  if (move && pts.length) goTo(pts[0][0], pts[0][1], 700);
+  if (move) toast(pts.length ? `${it.n}: подсвечено зданий ${pts.length}` : `${it.n}: на этой карте не появляется`);
+}
+function restoreLootHi3() {
+  if (!F.lootHi || !window.DZ_LOOT_CATALOG) return;
+  const it = DZ_LOOT_CATALOG.items.find((x) => x.id === F.lootHi);
+  if (it) highlightLoot3(it, false);
+}
 function renderGotoResults(q) {
   const box = $('goto-results');
   const hits = gotoHits(q);
+  const loot = lootHits3(q);
   box.innerHTML = '';
   if (!normPlace(q)) { box.classList.remove('on'); return hits; }
-  if (!hits.length) box.innerHTML = '<div><small>Ничего не найдено</small></div>';
-  hits.forEach((p, i) => {
+  if (!hits.length && !loot.length) box.innerHTML = '<div><small>Ничего не найдено</small></div>';
+  const rows = [];
+  hits.forEach((p) => rows.push({ label: p.name, kind: PLACE_KIND[p.type] || p.type || '', place: p }));
+  loot.forEach((it) => rows.push({ label: it.n, kind: 'лут · ' + lootBuildings3(it).length + ' зд.', loot: it }));
+  rows.forEach((r, i) => {
     const row = document.createElement('div');
     if (i === 0) row.className = 'sel';
-    row.innerHTML = `<span>${p.name}</span><small>${PLACE_KIND[p.type] || p.type || ''}</small>`;
+    row.innerHTML = `<span>${r.label}</span><small>${r.kind}</small>`;
     row.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      goTo(p.x, p.z);
+      if (r.loot) highlightLoot3(r.loot, true);
+      else { clearLootHi3(true); goTo(r.place.x, r.place.z); }
       box.classList.remove('on');
-      $('goto').value = p.name;
+      $('goto').value = r.label;
     });
     box.appendChild(row);
   });
   box.classList.add('on');
-  return hits;
+  return rows;
 }
 $('goto').addEventListener('input', (e) => renderGotoResults(e.target.value));
 $('goto').addEventListener('blur', () => setTimeout(() => $('goto-results').classList.remove('on'), 120));
@@ -879,11 +949,16 @@ $('goto').addEventListener('keydown', e => {
     e.target.blur();
     return;
   }
-  const hit = gotoHits(e.target.value)[0];
+  const rows = renderGotoResults(e.target.value);
+  const hit = rows[0];
   if (!hit) return;
-  goTo(hit.x, hit.z);
+  if (hit.loot) highlightLoot3(hit.loot, true);
+  else { clearLootHi3(true); goTo(hit.place.x, hit.place.z); }
   $('goto-results').classList.remove('on');
   e.target.blur();
+});
+$('goto').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.target.value = ''; $('goto-results').classList.remove('on'); clearLootHi3(true); }
 });
 $('quality').value = localStorage.getItem('dz3d.quality') || 'medium';
 $('quality').addEventListener('change', e => {
@@ -1081,6 +1156,8 @@ const F = {
   zones: new Set(ui0.zones || []),
   usages: new Set(ui0.usages || []),
   cats: new Set(ui0.cats || []),
+  folded: Array.isArray(ui0.folded) ? ui0.folded.slice() : [],
+  lootHi: ui0.lootHi || '',
 };
 function saveUIState() {
   try {
@@ -1088,6 +1165,7 @@ function saveUIState() {
     Object.assign(cur, {
       places: F.places, grid: F.grid, tiers: F.tiers, tiersOpacity: F.tiersOpacity, marks: F.marks,
       events: [...F.events], zones: [...F.zones], usages: [...F.usages], cats: [...F.cats],
+      folded: F.folded, lootHi: F.lootHi,
     });
     localStorage.setItem('dzmap.ui', JSON.stringify(cur));
   } catch {}
@@ -1309,6 +1387,7 @@ function rebuildMarkers() {
       activePins.push({ x: at[0], y: groundY(at[0], at[1]) + 6, z: -at[1], el, maxD: 900 });
     }
   }
+  for (const pin of lootHiPins) markerLayer.appendChild(pin.el);
   syncTiers();
   rebuildZoneCircles();
   markersDirty = true;
@@ -1316,10 +1395,11 @@ function rebuildMarkers() {
 
 const projV = new THREE.Vector3();
 function updateMarkers() {
-  if (!activePins.length) return;
+  if (!activePins.length && !lootHiPins.length) return;
   const w = window.innerWidth, h = window.innerHeight, cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
-  for (let i = 0; i < activePins.length; i++) {
-    const p = activePins[i];
+  const pins = lootHiPins.length ? activePins.concat(lootHiPins) : activePins;
+  for (let i = 0; i < pins.length; i++) {
+    const p = pins[i];
     const dx = p.x - cx, dy = p.y - cy, dz = p.z - cz;
     if (dx * dx + dy * dy + dz * dz > p.maxD * p.maxD) { p.el.style.display = 'none'; continue; }
     projV.set(p.x, p.y, p.z).project(camera);
@@ -1434,17 +1514,63 @@ function initFilters() {
   };
 
   let curBox = layersBox;
-  const addHead = (target, t, foldable = true) => {
+  const foldedHas = (key) => F.folded.includes(key);
+  const rememberFold3 = (key, folded) => {
+    F.folded = F.folded.filter((k) => k !== key);
+    if (folded) F.folded.push(key);
+    saveUIState();
+  };
+  const syncMaster3 = (master, boxes) => {
+    if (!master) return;
+    const n = boxes.filter((b) => b.checked).length;
+    master.checked = boxes.length > 0 && n === boxes.length;
+    master.indeterminate = n > 0 && n < boxes.length;
+  };
+  const addHead = (target, t, foldable = true, key = '', boxes = null, setAll = null) => {
     const h = document.createElement('h3');
-    h.textContent = t;
     const body = document.createElement('div');
     body.className = 'f-body';
     if (foldable) {
       h.className = 'fold';
-      h.onclick = () => { h.classList.toggle('folded'); body.classList.toggle('folded'); };
-    }
+      const title = document.createElement('span');
+      title.className = 'fold-title';
+      title.textContent = t;
+      h.append(title);
+      let master = null;
+      if (boxes && setAll) {
+        const lab = document.createElement('label');
+        lab.className = 'fold-all';
+        master = document.createElement('input');
+        master.type = 'checkbox';
+        master.title = 'Включить или выключить всю категорию';
+        lab.append(master);
+        lab.onclick = (e) => e.stopPropagation();
+        master.onchange = () => {
+          setAll(master.checked);
+          for (const b of boxes) b.checked = master.checked;
+          syncMaster3(master, boxes);
+          rebuildMarkers();
+          saveUIState();
+        };
+        h.append(lab);
+        h._master = master;
+        h._boxes = boxes;
+      }
+      const foldKey = key || ('h:' + t);
+      const apply = (folded) => {
+        h.classList.toggle('folded', folded);
+        body.classList.toggle('folded', folded);
+      };
+      apply(foldedHas(foldKey));
+      h.onclick = () => {
+        const folded = !h.classList.contains('folded');
+        apply(folded);
+        rememberFold3(foldKey, folded);
+      };
+    } else h.textContent = t;
     target.append(h, body);
     curBox = body;
+    return h;
   };
   const addSub = t => { const d = document.createElement('div'); d.className = 'sub'; d.textContent = t; curBox.append(d); };
   const addChk = (label, checked, cnt, onChange, { ico, dot } = {}) => {
@@ -1482,33 +1608,55 @@ function initFilters() {
 
   const evs = MAP_DATA.events || {};
   const evNames = Object.keys(evs);
-  if (evNames.length) {
-    addHead(layersBox, 'События и транспорт', true);
-    for (const grp of Object.keys(EVENT_GROUPS)) {
-      const list = evNames.filter(n => ((EV_META[n] || [])[2] || 'other') === grp)
-        .sort((a, b) => (EV_META[a] || [a])[0].localeCompare((EV_META[b] || [b])[0], 'ru'));
-      if (!list.length) continue;
-      addSub(EVENT_GROUPS[grp]);
-      for (const k of list) {
-        const [label, ico] = EV_META[k] || [k, '•'];
-        addChk(label, F.events.has(k), evs[k].length, v => { v ? F.events.add(k) : F.events.delete(k); rebuildMarkers(); }, { ico });
-      }
+  const addEventGroup = (grp) => {
+    const list = evNames.filter(n => ((EV_META[n] || [])[2] || 'other') === grp)
+      .sort((a, b) => (EV_META[a] || [a])[0].localeCompare((EV_META[b] || [b])[0], 'ru'));
+    if (!list.length) return;
+    const boxes = [];
+    const head = addHead(layersBox, EVENT_GROUPS[grp], true, 'ev:' + grp, boxes, (on) => {
+      for (const k of list) { if (on) F.events.add(k); else F.events.delete(k); }
+    });
+    for (const k of list) {
+      const [label, ico] = EV_META[k] || [k, '•'];
+      boxes.push(addChk(label, F.events.has(k), evs[k].length, v => {
+        v ? F.events.add(k) : F.events.delete(k);
+        rebuildMarkers();
+        syncMaster3(head._master, boxes);
+      }, { ico }));
     }
+    syncMaster3(head._master, boxes);
+  };
+  if (evNames.length) {
+    for (const grp of Object.keys(EVENT_GROUPS)) if (grp !== 'veh') addEventGroup(grp);
   }
 
   const terr = MAP_DATA.territories || {};
   if ((MAP_DATA.areas || []).length || (MAP_DATA.spawns || []).length || Object.keys(terr).length) {
-    addHead(layersBox, 'Зоны', true);
+    const zoneBoxes = [];
+    const zoneHead = addHead(layersBox, 'Зоны', true, 'zones', zoneBoxes, (on) => {
+      const keys = [];
+      if ((MAP_DATA.areas || []).length) keys.push('areas');
+      if ((MAP_DATA.spawns || []).length) keys.push('spawns');
+      for (const k of Object.keys(terr)) keys.push('terr:' + k);
+      for (const zk of keys) { if (on) F.zones.add(zk); else F.zones.delete(zk); }
+    });
+    const zoneChange = (zk, v) => {
+      v ? F.zones.add(zk) : F.zones.delete(zk);
+      rebuildMarkers();
+      syncMaster3(zoneHead._master, zoneBoxes);
+    };
     if ((MAP_DATA.areas || []).length)
-      addChk('Заражённые зоны (статичные)', F.zones.has('areas'), MAP_DATA.areas.length, v => { v ? F.zones.add('areas') : F.zones.delete('areas'); rebuildMarkers(); }, { dot: '#c4ff3a' });
+      zoneBoxes.push(addChk('Заражённые зоны (статичные)', F.zones.has('areas'), MAP_DATA.areas.length, v => zoneChange('areas', v), { dot: '#c4ff3a' }));
     if ((MAP_DATA.spawns || []).length)
-      addChk('Спавны игроков', F.zones.has('spawns'), MAP_DATA.spawns.length, v => { v ? F.zones.add('spawns') : F.zones.delete('spawns'); rebuildMarkers(); }, { dot: '#3ddc84' });
+      zoneBoxes.push(addChk('Спавны игроков', F.zones.has('spawns'), MAP_DATA.spawns.length, v => zoneChange('spawns', v), { dot: '#3ddc84' }));
     for (const k of Object.keys(terr)) {
       const [label, dot] = TERRITORY[k] || [k, '#ccc'];
       const zk = 'terr:' + k;
-      addChk('Территории: ' + label.toLowerCase(), F.zones.has(zk), terr[k].length, v => { v ? F.zones.add(zk) : F.zones.delete(zk); rebuildMarkers(); }, { dot });
+      zoneBoxes.push(addChk('Территории: ' + label.toLowerCase(), F.zones.has(zk), terr[k].length, v => zoneChange(zk, v), { dot }));
     }
+    syncMaster3(zoneHead._master, zoneBoxes);
   }
+  if (evNames.length) addEventGroup('veh');
 
   if (MAP_DATA.loot && MAP_DATA.loot.length) {
     addHead(lootBox, 'Постройки по типу', true);
@@ -1525,26 +1673,25 @@ function initFilters() {
     const uCbs = [];
     for (const [title, list] of sections) {
       if (!list.length) continue;
-      const head = document.createElement('div');
-      head.className = 'sub';
-      head.style.cursor = 'pointer';
-      head.title = 'Клик — включить/выключить весь раздел';
-      head.textContent = title;
-      curBox.append(head);
-      const rows = list.map(u => {
-        const [label, dot] = USAGE[u] || [u, '#ccc'];
-        const cb = addChk(label, F.usages.has(u), counts[u], v => { v ? F.usages.add(u) : F.usages.delete(u); rebuildMarkers(); }, { dot });
-        uCbs.push([u, cb]);
-        return [u, cb];
+      const boxes = [];
+      const head = addHead(lootBox, title, true, 'loot:' + title, boxes, (on) => {
+        for (const u of list) { if (on) F.usages.add(u); else F.usages.delete(u); }
       });
-      head.onclick = () => {
-        const on = !rows.every(([u]) => F.usages.has(u));
-        for (const [u, cb] of rows) { on ? F.usages.add(u) : F.usages.delete(u); cb.checked = on; }
-        saveUIState(); rebuildMarkers();
-      };
+      for (const u of list) {
+        const [label, dot] = USAGE[u] || [u, '#ccc'];
+        const cb = addChk(label, F.usages.has(u), counts[u], v => {
+          v ? F.usages.add(u) : F.usages.delete(u);
+          rebuildMarkers();
+          syncMaster3(head._master, boxes);
+        }, { dot });
+        boxes.push(cb);
+        uCbs.push([u, cb]);
+      }
+      syncMaster3(head._master, boxes);
     }
-    bAll.onclick = () => { for (const [u, cb] of uCbs) { F.usages.add(u); cb.checked = true; } saveUIState(); rebuildMarkers(); };
-    bNone.onclick = () => { for (const [u, cb] of uCbs) { F.usages.delete(u); cb.checked = false; } saveUIState(); rebuildMarkers(); };
+    const syncLootMasters = () => lootBox.querySelectorAll('h3.fold').forEach((h) => syncMaster3(h._master, h._boxes || []));
+    bAll.onclick = () => { for (const [u, cb] of uCbs) { F.usages.add(u); cb.checked = true; } syncLootMasters(); saveUIState(); rebuildMarkers(); };
+    bNone.onclick = () => { for (const [u, cb] of uCbs) { F.usages.delete(u); cb.checked = false; } syncLootMasters(); saveUIState(); rebuildMarkers(); };
 
     const have = new Set(MAP_DATA.lootProtos.flatMap(p => p.cats));
     const cats = Object.keys(CATS).filter(c => have.has(c));
@@ -2282,7 +2429,7 @@ async function main() {
   showSpeed();
   buildGrid3D();
   loadMapData().then(() => {
-    if (MAP_DATA) { initFilters(); rebuildMarkers(); }
+    if (MAP_DATA) { initFilters(); rebuildMarkers(); restoreLootHi3(); }
     if (window.DZMarks) {
       DZMarks.onChange(() => rebuildMarkers());
       DZMarks.start(KEY);

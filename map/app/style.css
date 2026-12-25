@@ -27,7 +27,10 @@ select:focus, input:focus, textarea:focus { border-color: #ff7a2f; }
 #search-results div { padding: 6px 10px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
 #search-results div:hover, #search-results div.sel { background: var(--btn-on); }
 #search-results small { color: var(--mute); }
+.loot-hi { filter: drop-shadow(0 0 4px #ffb347); }
 
+#base-block { padding: 4px 12px 8px; flex: none; }
+#base-block h3 { margin-top: 6px; }
 .tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); }
 .tabs button { flex: 1; background: none; border: none; color: var(--mute); padding: 8px 4px;
   font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
@@ -37,10 +40,15 @@ select:focus, input:focus, textarea:focus { border-color: #ff7a2f; }
 h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--mute);
   margin: 14px 0 6px; font-weight: 600; }
 #tab-layers h3.fold, #tab-loot h3.fold {
-  display: flex; align-items: center; justify-content: space-between; cursor: pointer; user-select: none;
+  display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none;
 }
+#tab-layers h3.fold .fold-title, #tab-loot h3.fold .fold-title { flex: 1; }
+#tab-layers h3.fold .fold-all, #tab-loot h3.fold .fold-all {
+  display: flex; align-items: center; margin: 0; order: 2;
+}
+#tab-layers h3.fold .fold-all input, #tab-loot h3.fold .fold-all input { margin: 0; accent-color: var(--acc); }
 #tab-layers h3.fold:hover, #tab-loot h3.fold:hover { color: var(--ink); }
-#tab-layers h3.fold::after, #tab-loot h3.fold::after { content: "▾"; font-size: 11px; }
+#tab-layers h3.fold::after, #tab-loot h3.fold::after { content: "▾"; font-size: 11px; order: 3; }
 #tab-layers h3.fold.folded::after, #tab-loot h3.fold.folded::after { content: "▸"; }
 
 button, .btn { background: var(--btn); color: var(--ink); border: 1px solid var(--line);

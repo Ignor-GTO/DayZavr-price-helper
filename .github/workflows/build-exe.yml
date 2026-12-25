@@ -3,19 +3,25 @@ name: Build EXE
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-exe
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Python
         uses: actions/setup-python@v5
@@ -25,12 +31,46 @@ jobs:
       - name: Dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Version from tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Bump version
+        id: ver
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart("v")
-          (Get-Content version.py -Raw) -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$ver`"" | Set-Content version.py -NoNewline
+          function Get-Parts([string]$text) {
+            $clean = ($text -replace '^[vV]', '').Trim()
+            $bits = @()
+            foreach ($part in $clean.Split('.')) {
+              $num = ($part -replace '[^0-9].*', '')
+              if ([string]::IsNullOrWhiteSpace($num)) { $num = '0' }
+              $bits += [int]$num
+            }
+            while ($bits.Count -lt 3) { $bits += 0 }
+            return ,$bits[0..2]
+          }
+          function Compare-Parts($left, $right) {
+            for ($i = 0; $i -lt 3; $i++) {
+              if ($left[$i] -gt $right[$i]) { return 1 }
+              if ($left[$i] -lt $right[$i]) { return -1 }
+            }
+            return 0
+          }
+
+          $raw = Get-Content version.py -Raw
+          if ($raw -notmatch 'APP_VERSION = "([^"]+)"') { throw "version.py has no APP_VERSION" }
+          $best = Get-Parts $Matches[1]
+          $release = gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq .tagName 2>$null
+          if ($LASTEXITCODE -eq 0 -and $release) {
+            $released = Get-Parts $release
+            if ((Compare-Parts $released $best) -gt 0) { $best = $released }
+          }
+          $best[2] = $best[2] + 1
+          $next = "{0}.{1}.{2}" -f $best[0], $best[1], $best[2]
+          $raw = [regex]::Replace($raw, 'APP_VERSION = ".*"', "APP_VERSION = `"$next`"")
+          Set-Content -Path version.py -Value $raw -NoNewline
+          "version=$next" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=v$next" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release version $next"
 
       - name: Build
         env:
@@ -47,17 +87,29 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DayZavrPrices
+          name: DayZavrPrices-${{ steps.ver.outputs.version }}
           path: |
             exe/DayZavrPrices.exe
             exe/DayZavrPrices.exe.sha256
           if-no-files-found: error
 
       - name: GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ${{ steps.ver.outputs.tag }}
           files: |
             exe/DayZavrPrices.exe
             exe/DayZavrPrices.exe.sha256
           generate_release_notes: true
+
+      - name: Save version
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.py
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          git commit -m "Bump version to ${{ steps.ver.outputs.version }} [skip ci]"
+          git push origin HEAD:main

@@ -5,7 +5,7 @@
 <title>Карта DayZ — офлайн</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=9">
+<link rel="stylesheet" href="app/style.css?v=12">
 </head>
 <body>
 <div id="top-tabs">
@@ -85,18 +85,11 @@
       <select id="map-select" title="Карта"></select>
     </div>
     <div class="row search">
-      <input id="search" type="search" placeholder="Поиск: город или координаты 067 023" autocomplete="off">
+      <input id="search" type="search" placeholder="Город, лут или координаты 067 023" autocomplete="off">
       <div id="search-results"></div>
     </div>
 
-    <nav class="tabs">
-      <button data-tab="layers" class="on">Слои</button>
-      <button data-tab="loot">Лут</button>
-      <button data-tab="marks">Метки</button>
-      <button data-tab="help">?</button>
-    </nav>
-
-    <section id="tab-layers" class="tab on">
+    <div id="base-block">
       <h3>Подложка</h3>
       <div class="seg" id="base-select">
         <button data-base="sat" class="on">Бумажная</button>
@@ -108,6 +101,16 @@
         <button id="gps-follow" style="display:none" title="Карта следует за игроком">Следить</button>
         <button id="gps-rot" style="display:none" title="Крутить карту по курсу (как в навигаторе)">🧭 Курс</button>
       </div>
+    </div>
+
+    <nav class="tabs">
+      <button data-tab="layers" class="on">Слои</button>
+      <button data-tab="loot">Лут</button>
+      <button data-tab="marks">Метки</button>
+      <button data-tab="help">?</button>
+    </nav>
+
+    <section id="tab-layers" class="tab on">
       <label class="chk"><input type="checkbox" id="opt-places" checked> Названия мест <kbd>L</kbd></label>
       <label class="chk"><input type="checkbox" id="opt-grid" checked> Сетка координат <kbd>G</kbd></label>
       <label class="chk"><input type="checkbox" id="opt-tiers"> Тиры лута <kbd>T</kbd></label>
@@ -117,10 +120,10 @@
         <span style="--c:#be50e6">Особые</span>
         <input type="range" id="tiers-opacity" min="20" max="100" value="70" title="Прозрачность тиров">
       </div>
-      <h3>События и транспорт</h3>
-      <div id="event-list" class="list"></div>
-      <h3>Зоны</h3>
+      <div id="event-list"></div>
+      <h3 data-fold="zones">Зоны</h3>
       <div id="zone-list" class="list"></div>
+      <div id="veh-list"></div>
     </section>
 
     <section id="tab-loot" class="tab">
@@ -259,6 +262,6 @@
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
 </script>
 <script src="app/marks_sync.js?v=1" defer></script>
-<script src="app/map.js?v=9" defer></script>
+<script src="app/map.js?v=12" defer></script>
 </body>
 </html>

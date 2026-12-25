@@ -59,9 +59,12 @@
     margin: 14px 0 6px; font-weight: 600;
   }
   .tab h3.fold {
-    display: flex; align-items: center; justify-content: space-between;
+    display: flex; align-items: center; gap: 8px;
     cursor: pointer; user-select: none;
   }
+  .tab h3.fold .fold-title { flex: 1; }
+  .tab h3.fold .fold-all { display: flex; align-items: center; margin: 0; }
+  .tab h3.fold .fold-all input { margin: 0; accent-color: var(--acc); }
   .tab h3.fold:hover { color: var(--ink); }
   .tab h3.fold::after { content: "▾"; font-size: 11px; }
   .tab h3.fold.folded::after { content: "▸"; }
@@ -205,6 +208,7 @@
   .m-pin.m-user .m-tip small { display: block; font-size: 11px; color: var(--mute); }
   .m-pin.m-loot { pointer-events: auto; cursor: pointer; transition: transform 0.1s ease; }
   .m-pin.m-loot:hover { border-color: #fff; background: rgba(45, 58, 72, 0.96); z-index: 20; }
+  .m-pin.m-loot-hi { color: #ffe08a !important; text-shadow: 0 0 6px #ff7a2f; font-size: 16px !important; }
 
   /* ---------- карточка здания в 3D ---------- */
   #bldg-panel {
@@ -283,7 +287,7 @@
   </header>
 
   <div class="row search3d">
-    <input id="goto" type="search" placeholder="Город, деревня или координаты" autocomplete="off">
+    <input id="goto" type="search" placeholder="Город, лут или координаты" autocomplete="off">
     <div id="goto-results"></div>
   </div>
 
@@ -397,6 +401,6 @@
 <script src="data/roads_chernarus.js"></script>
 <script src="app/router.js"></script>
 <script src="app/marks_sync.js?v=1"></script>
-<script type="module" src="app/3d.js?v=6"></script>
+<script type="module" src="app/3d.js?v=9"></script>
 </body>
 </html>
