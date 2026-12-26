@@ -62,10 +62,14 @@ function handle_(e) {
 
   const fresh = cord.getDataRange().getValues();
   const players = [];
+  const offline = [];
   for (let i = 1; i < fresh.length; i++) {
     const n = fresh[i][0], x = fresh[i][1], z = fresh[i][2], h = fresh[i][3], ts = fresh[i][4];
-    if (!n || now - Number(ts) > 90000) continue;
-    players.push({ n: String(n), x: Number(x), z: Number(z), h: h === '' ? null : Number(h) });
+    const px = Number(x), pz = Number(z);
+    if (!n || !isFinite(px) || !isFinite(pz)) continue;
+    const row = { n: String(n), x: px, z: pz, h: h === '' ? null : Number(h), ts: Number(ts) || 0 };
+    if (now - row.ts > 90000) offline.push(row);
+    else players.push(row);
   }
 
   const marksSh = marksSheet_(ss);
@@ -74,7 +78,7 @@ function handle_(e) {
   if (p.md === '1' && owner && p.id) deleteMark_(marksSh, owner, String(p.id));
   if (p.mw === '1' && owner && p.map) wipeMarks_(marksSh, owner, String(p.map).slice(0, 24));
 
-  return json_({ players: players, marks: readMarks_(marksSh) });
+  return json_({ players: players, offline: offline, marks: readMarks_(marksSh) });
 }
 
 function marksSheet_(ss) {

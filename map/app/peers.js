@@ -67,16 +67,21 @@
       catch { throw new Error("ответ не JSON — проверь доступ «Все» у Apps Script"); }
       marksReady = Array.isArray(d.marks);
       const next = [];
-      for (const p of Array.isArray(d.players) ? d.players : []) {
-        if (!p || !p.n || p.n === me) continue;
-        if (typeof p.x !== "number" || typeof p.z !== "number") continue;
-        next.push(p);
-      }
+      const take = (list, off) => {
+        for (const p of Array.isArray(list) ? list : []) {
+          if (!p || !p.n || p.n === me) continue;
+          if (typeof p.x !== "number" || typeof p.z !== "number") continue;
+          next.push({ n: p.n, x: p.x, z: p.z, h: p.h, off: off });
+        }
+      };
+      take(d.players, false);
+      take(d.offline, true);
       others = next;
       notify();
+      const live = next.filter((p) => !p.off).length;
       let textStatus;
       if (!pos) textStatus = "Обмен включён. Включи Live GPS, чтобы друзья видели тебя.";
-      else if (next.length) textStatus = "Друзей на карте: " + next.length;
+      else if (live) textStatus = "Друзей на карте: " + live;
       else textStatus = "Обмен включён. Других игроков сейчас нет.";
       if (marksReady === false) textStatus += " Метки не приходят: в таблице старый Apps Script.";
       setStatus(textStatus);

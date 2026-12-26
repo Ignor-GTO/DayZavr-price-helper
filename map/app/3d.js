@@ -1315,8 +1315,14 @@ function rebuildMarkers() {
   if (window.DZPeers) {
     for (const p of DZPeers.others()) {
       const el = document.createElement('div');
-      el.className = 'm-pin m-peer';
+      el.className = p.off ? 'm-pin m-peer off' : 'm-pin m-peer';
       el.textContent = p.n;
+      if (p.off) {
+        const tip = document.createElement('div');
+        tip.className = 'm-tip';
+        tip.textContent = 'Игрок офлайн';
+        el.appendChild(tip);
+      }
       el.style.display = 'none';
       markerLayer.appendChild(el);
       activePins.push({ x: p.x, y: groundY(p.x, p.z) + 16, z: -p.z, el, maxD: 40000 });
@@ -2432,7 +2438,11 @@ async function main() {
   CH = W.chunk; NCH = W.n; STEP = W.dem.step;
   MODELS.forEach((m, i) => { m.id = i; });
   document.title = `DayZ 3D — ${W.title}`;
-  $('title').innerHTML = `${W.title} <span>3D</span>`;
+  $('title').innerHTML = `${W.title} <span>3D</span> <span class="ver" id="app-ver"></span>`;
+  fetch('/api/version', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null).then((d) => {
+    const el = $('app-ver');
+    if (el && d && d.version) el.textContent = d.version;
+  }).catch(() => {});
   setLoad(32, 'Построение рельефа...');
   buildTerrainIndex();
   buildFarTerrain();

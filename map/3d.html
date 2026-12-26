@@ -27,6 +27,7 @@
   #hud header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; }
   .brand { font-size: 16px; font-weight: 700; letter-spacing: .3px; }
   .brand span { color: var(--acc); font-weight: 600; font-size: 12px; margin-left: 4px; }
+  .brand span.ver { color: var(--mute); font-weight: 600; }
   .row { padding: 4px 12px; }
   .search3d { position: relative; }
   #goto-results { display: none; position: absolute; left: 12px; right: 12px; top: 40px; z-index: 20;
@@ -196,6 +197,13 @@
   .m-pin.m-user:hover { background: rgba(45, 58, 72, 0.96); border-color: #fff; z-index: 20; }
   .m-pin.m-shared { border-style: dashed; }
   .m-pin.m-peer { border-color: #ff6ad5; color: #ffd6f3; font-weight: 700; }
+  .m-pin.m-peer.off { pointer-events: auto; border-color: #e23b3b; color: #ffd4d4; }
+  .m-pin.m-peer.off .m-tip {
+    display: none; position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+    white-space: nowrap; background: #2a1212; border: 1px solid #e23b3b; border-radius: 6px;
+    padding: 5px 8px; color: #ffd4d4; font-weight: 700; text-shadow: none; pointer-events: none;
+  }
+  .m-pin.m-peer.off:hover .m-tip { display: block; }
   #update-live {
     position: absolute; right: 12px; top: 12px; z-index: 30;
     max-width: min(360px, calc(100% - 24px));
@@ -304,7 +312,7 @@
 
 <aside id="hud">
   <header>
-    <div class="brand" id="title">Карта DayZ <span>3D</span></div>
+    <div class="brand" id="title">Карта DayZ <span>3D</span> <span class="ver" id="app-ver"></span></div>
     <button id="hideHud" class="icon" title="Скрыть панель (Tab)">⟨</button>
   </header>
 
@@ -432,8 +440,9 @@
 <script src="data/roads_chernarus.js"></script>
 <script src="app/router.js?v=2"></script>
 <script src="app/update_live.js?v=1"></script>
+<script src="app/version.js?v=1"></script>
 <script src="app/marks_sync.js?v=3"></script>
-<script src="app/peers.js?v=1"></script>
-<script type="module" src="app/3d.js?v=13"></script>
+<script src="app/peers.js?v=2"></script>
+<script type="module" src="app/3d.js?v=15"></script>
 </body>
 </html>

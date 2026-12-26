@@ -158,6 +158,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, body, "application/json; charset=utf-8")
             return
 
+        if path == "/api/version":
+            from version import APP_VERSION
+            body = json.dumps({"version": APP_VERSION}, ensure_ascii=False).encode("utf-8")
+            self._send(200, body, "application/json; charset=utf-8")
+            return
+
         if path == "/api/prices":
             raw_prices = _load_prices_bytes()
             self._send(200, raw_prices, "application/json; charset=utf-8")

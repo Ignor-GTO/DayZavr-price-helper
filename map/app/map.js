@@ -1675,11 +1675,13 @@
     peer.layer.clearLayers();
     const list = window.DZPeers ? DZPeers.others() : [];
     for (const p of list) {
-      const html = `<div class="peer-pin"><div class="peer-dot"></div><div class="peer-name">${esc(p.n)}</div></div>`;
-      L.marker(L.latLng(p.z, p.x), {
-        icon: L.divIcon({ className: "", html, iconSize: [0, 0] }),
-        interactive: false, zIndexOffset: 1900,
+      const off = !!p.off;
+      const html = `<div class="peer-pin${off ? " off" : ""}"><div class="peer-dot"></div><div class="peer-name">${esc(p.n)}</div></div>`;
+      const mk = L.marker(L.latLng(p.z, p.x), {
+        icon: L.divIcon({ className: "peer-icon", html, iconSize: [96, 40], iconAnchor: [48, 20] }),
+        interactive: off, zIndexOffset: off ? 1800 : 1900,
       }).addTo(peer.layer);
+      if (off) mk.bindTooltip("Игрок офлайн", { direction: "top", className: "peer-tip", opacity: 1 });
     }
   }
   function refreshPeerButton() {
@@ -1700,11 +1702,15 @@
   }
   if ($("#peer-name")) {
     $("#peer-name").value = localStorage.getItem("dzmap.name") || "";
-    $("#peer-name").addEventListener("input", (e) => {
-      const name = e.target.value.trim();
+    const commitNick = () => {
+      const name = $("#peer-name").value.trim().slice(0, 20);
+      $("#peer-name").value = name;
       localStorage.setItem("dzmap.name", name);
       if (name && localStorage.getItem("dzmap.peer_on") !== "0") setPeerOn(true);
-    });
+    };
+    $("#peer-name").addEventListener("change", commitNick);
+    $("#peer-name").addEventListener("blur", commitNick);
+    $("#peer-name").addEventListener("keydown", (e) => { if (e.key === "Enter") commitNick(); });
   }
   if ($("#peer-url")) {
     $("#peer-url").value = localStorage.getItem("dzmap.sheet_url") || DEFAULT_SHEET_URL;

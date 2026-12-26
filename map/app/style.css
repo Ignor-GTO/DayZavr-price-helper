@@ -14,6 +14,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 #side header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; }
 .brand { font-size: 16px; font-weight: 700; letter-spacing: .3px; }
 .brand span { color: var(--acc); font-weight: 600; font-size: 12px; margin-left: 4px; }
+.brand span.ver { color: var(--mute); font-weight: 600; }
 .row { padding: 4px 12px; }
 select, input[type=search], input:not([type]), textarea {
   width: 100%; background: var(--btn); color: var(--ink); border: 1px solid var(--line);
@@ -239,9 +240,15 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 #peer-box[hidden] { display: none; }
 #peer-box textarea { width: 100%; font: 11px Consolas, monospace; resize: vertical; }
 #peer-status { font-size: 12px; color: var(--mute); }
-.peer-pin { position: relative; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -50%); pointer-events: none; }
+.peer-icon { background: none; border: none; }
+.peer-pin { position: relative; display: flex; flex-direction: column; align-items: center; width: 96px; pointer-events: none; }
+.peer-pin.off { pointer-events: auto; cursor: default; }
 .peer-dot { width: 14px; height: 14px; border-radius: 50%; background: #ff6ad5; border: 2.5px solid #fff; box-shadow: 0 0 8px #ff6ad5, 0 2px 6px #000a; }
+.peer-pin.off .peer-dot { background: #e23b3b; box-shadow: 0 0 8px #e23b3b, 0 2px 6px #000a; }
 .peer-name { margin-top: 2px; font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+.peer-pin.off .peer-name { color: #ffd4d4; }
+.leaflet-tooltip.peer-tip { background: #2a1212; color: #ffd4d4; border: 1px solid #e23b3b; font-weight: 700; }
+.leaflet-tooltip.peer-tip::before { border-top-color: #e23b3b; }
 #peer-live {
   position: absolute; left: 12px; bottom: 12px; z-index: 500;
   max-width: min(420px, calc(100% - 24px));
