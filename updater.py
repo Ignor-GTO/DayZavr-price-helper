@@ -88,17 +88,24 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def download_update(exe_url: str, sha_url: str | None) -> bool:
+def download_update(exe_url: str, sha_url: str | None, progress=None) -> bool:
     dest = _pending()
     part = dest.with_suffix(dest.suffix + ".part")
     try:
         req = urllib.request.Request(exe_url, headers={"User-Agent": f"DayZavrPrices/{APP_VERSION}"})
         with urllib.request.urlopen(req, timeout=60) as resp, open(part, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            if progress:
+                progress(0, total)
             while True:
-                chunk = resp.read(1024 * 1024)
+                chunk = resp.read(256 * 1024)
                 if not chunk:
                     break
                 out.write(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
         if part.stat().st_size < 1_000_000:
             part.unlink(missing_ok=True)
             return False
@@ -146,36 +153,81 @@ def _pid_alive(pid: int) -> bool:
     return bool(ok) and code.value == 259  # STILL_ACTIVE
 
 
+def _install_window():
+    """Окно на время подмены exe. Если графики нет, установка идёт молча."""
+    try:
+        import tkinter as tk
+    except Exception:
+        return None, None, None
+    root = tk.Tk()
+    root.title("DayZavr — обновление")
+    root.attributes("-topmost", True)
+    root.resizable(False, False)
+    root.configure(bg="#1c2124")
+    label = tk.Label(root, text="Устанавливается обновление…", bg="#1c2124", fg="#f3efe8",
+                     font=("Segoe UI", 11), padx=18, pady=14)
+    label.pack()
+    root.update_idletasks()
+    w, h = root.winfo_width(), root.winfo_height()
+    x = root.winfo_screenwidth() - w - 24
+    y = root.winfo_screenheight() - h - 72
+    root.geometry(f"+{x}+{y}")
+    root.update()
+    return root, label, tk
+
+
 def finish_update(pid: int) -> None:
     """Дождаться выхода старой программы, подменить exe и запустить новую."""
+    root, label, tk = _install_window()
+
+    def say(text):
+        if label is None:
+            return
+        label.config(text=text)
+        root.update()
+
     exe = _exe()
     new = _pending()
     deadline = time.time() + 60
     while _pid_alive(pid) and time.time() < deadline:
+        say("Устанавливается обновление…")
         time.sleep(0.25)
     if not new.is_file():
+        if root is not None:
+            root.destroy()
         return
     bak = exe.with_name(exe.name + ".old")
+    replaced = False
     for _ in range(40):
+        say("Устанавливается обновление…")
         try:
             if bak.exists():
                 bak.unlink()
             os.replace(exe, bak)
             os.replace(new, exe)
+            replaced = True
             break
         except OSError:
             time.sleep(0.25)
-    else:
+    if not replaced:
+        say("Не удалось установить обновление")
+        if root is not None:
+            root.after(4000, root.destroy)
+            root.mainloop()
         return
     try:
         _sha_file().unlink(missing_ok=True)
     except OSError:
         pass
+    say("Обновление установлено, запускаю программу…")
     subprocess.Popen([str(exe)], close_fds=True)
     try:
         bak.unlink(missing_ok=True)
     except OSError:
         pass
+    if root is not None:
+        root.after(800, root.destroy)
+        root.mainloop()
 
 
 def launch_pending() -> bool:
@@ -189,11 +241,16 @@ def launch_pending() -> bool:
     return True
 
 
-def check_and_download() -> str | None:
+def check_and_download(report=None) -> str | None:
     """Скачать более новую сборку. Возвращает версию, если файл готов к установке."""
+    def say(text, pct=None):
+        if report:
+            report(text, pct)
+
     if not getattr(sys, "frozen", False):
         return None
     if pending_ready():
+        say("Обновление скачано. Оно установится при следующем запуске.", 100)
         return "скачано"
     info = latest_release()
     if not info:
@@ -201,6 +258,22 @@ def check_and_download() -> str | None:
     tag, exe_url, sha_url = info
     if not newer(tag):
         return None
-    if download_update(exe_url, sha_url) and pending_ready():
-        return tag.lstrip("vV")
+    ver = tag.lstrip("vV")
+    last_pct = [-1]
+
+    def progress(done, total):
+        if total > 0:
+            pct = max(0, min(100, int(done * 100 / total)))
+            if pct == last_pct[0]:
+                return
+            last_pct[0] = pct
+            say(f"Скачивается обновление {ver}: {pct}%", pct)
+        else:
+            say(f"Скачивается обновление {ver}: {done // (1024 * 1024)} МБ", None)
+
+    say(f"Скачивается обновление {ver}: 0%", 0)
+    if download_update(exe_url, sha_url, progress) and pending_ready():
+        say(f"Обновление {ver} скачано. Оно установится при следующем запуске.", 100)
+        return ver
+    say("Обновление не скачалось. Попробую при следующем запуске.")
     return None

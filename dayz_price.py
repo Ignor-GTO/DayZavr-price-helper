@@ -1123,6 +1123,7 @@ class App:
                                    bg=CLEAR, fg=MUTE, font=("Segoe UI", 9),
                                    anchor="w", justify="left", wraplength=wrap)
         self.lbl_update.pack(fill="x", pady=(3, 0))
+        self.update_win = None
         self.button(st, "Выключить программу", self.quit, fg=ACC,
                     anchor="w").pack(fill="x", pady=(3, 0))
         self.btn_wipe = self.button(st, WIPE_TEXT, self.wipe, fg=MUTE, anchor="w")
@@ -1910,6 +1911,8 @@ class App:
                         self.ask_sync()
                 elif isinstance(cmd, tuple) and cmd[0] == "key":
                     self.take_key(*cmd[1:])
+                elif isinstance(cmd, tuple) and cmd[0] == "update":
+                    self.show_update(cmd[1], cmd[2])
                 elif isinstance(cmd, tuple):
                     self.take_shared(*cmd[1:])
                 elif cmd == "panel":
@@ -2145,25 +2148,60 @@ class App:
         threading.Thread(target=self.check_update, daemon=True).start()
         self.root.mainloop()
 
-    def check_update(self):
-        try:
-            import updater
-            found = updater.check_and_download()
-        except Exception:
-            log(traceback.format_exc())
-            return
-        if not found:
-            return
-        text = "Обновление скачано. Оно установится при следующем запуске."
+    def show_update(self, text, pct=None):
+        """Показать ход обновления на панели, на карте и в отдельном окне."""
         try:
             self.lbl_update.config(text=text)
         except Exception:
             pass
-        if self.tray:
+        if map_bridge:
+            try:
+                map_bridge.set_update(text, pct)
+            except Exception:
+                pass
+        if not text:
+            return
+        if self.update_win is None or not self.update_win.winfo_exists():
+            win = tk.Toplevel(self.root)
+            win.title("DayZavr — обновление")
+            win.attributes("-topmost", True)
+            win.resizable(False, False)
+            win.configure(bg="#1c2124")
+            self.update_lbl = tk.Label(win, text=text, bg="#1c2124", fg="#f3efe8",
+                                       font=("Segoe UI", 11), padx=16, pady=(12, 6),
+                                       justify="left", wraplength=320)
+            self.update_lbl.pack(fill="x")
+            self.update_bar = tk.Canvas(win, width=320, height=10, bg="#2a3136",
+                                        highlightthickness=0)
+            self.update_bar.pack(padx=16, pady=(0, 8))
+            self.update_fill = self.update_bar.create_rectangle(0, 0, 0, 10, fill="#3fae62", width=0)
+            tk.Button(win, text="Скрыть", command=win.withdraw, bg="#2a3136", fg="#f3efe8",
+                      relief="flat", padx=10).pack(pady=(0, 10))
+            win.update_idletasks()
+            x = win.winfo_screenwidth() - win.winfo_width() - 24
+            y = win.winfo_screenheight() - win.winfo_height() - 72
+            win.geometry(f"+{x}+{y}")
+            self.update_win = win
+        else:
+            self.update_win.deiconify()
+            self.update_lbl.config(text=text)
+        width = 0 if pct is None else int(320 * max(0, min(100, pct)) / 100)
+        self.update_bar.coords(self.update_fill, 0, 0, width, 10)
+        if "скачано" in text and self.tray:
             try:
                 self.tray.notify(text, "DayZavr — цены и карта")
             except Exception:
                 pass
+
+    def check_update(self):
+        def report(text, pct=None):
+            self.q.put(("update", text, pct))
+
+        try:
+            import updater
+            updater.check_and_download(report)
+        except Exception:
+            log(traceback.format_exc())
 
 
 if __name__ == "__main__":

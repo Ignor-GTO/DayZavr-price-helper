@@ -5,7 +5,7 @@
 <title>Карта DayZ — офлайн</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=15">
+<link rel="stylesheet" href="app/style.css?v=16">
 </head>
 <body>
 <div id="top-tabs">
@@ -174,6 +174,7 @@
     <button id="show-side" class="icon" title="Показать панель (Tab или Num 4)">⟩</button>
     <div id="map"></div>
     <div id="peer-live" hidden></div>
+    <div id="update-live" hidden></div>
     <div id="route-hud" hidden></div>
     <div id="turn-hint" hidden>
       <div class="th-arrow">→</div>
@@ -270,8 +271,9 @@
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
 </script>
+<script src="app/update_live.js?v=1" defer></script>
 <script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=1" defer></script>
-<script src="app/map.js?v=16" defer></script>
+<script src="app/map.js?v=17" defer></script>
 </body>
 </html>

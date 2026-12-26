@@ -250,6 +250,16 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
   font-size: 12px; line-height: 1.35; pointer-events: none;
 }
 #peer-live[hidden] { display: none; }
+#update-live {
+  position: absolute; right: 12px; top: 12px; z-index: 600;
+  max-width: min(360px, calc(100% - 24px));
+  padding: 8px 10px; border-radius: 8px;
+  background: rgba(16, 18, 20, 0.9); color: #f3efe8;
+  font-size: 12px; line-height: 1.35; pointer-events: none;
+}
+#update-live[hidden] { display: none; }
+#update-live .bar { margin-top: 6px; height: 6px; border-radius: 4px; background: #2a3136; overflow: hidden; }
+#update-live .bar i { display: block; height: 100%; width: 0; background: #3fae62; }
 #app.no-side #peer-live { left: 12px; }
 .rt-points { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
 .rt-pt { display: flex; align-items: center; gap: 4px; font-size: 12px; }
