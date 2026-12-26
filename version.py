@@ -1,4 +1,4 @@
 """Версия программы и репозиторий, откуда она сама забирает обновления."""
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 GITHUB_REPO = "Ignor-GTO/DayZavr-price-helper"
