@@ -2142,6 +2142,19 @@ class App:
             self.root.after_cancel(self.hide_job)
         self.hide_job = self.root.after(self.cfg["popup_s"] * 1000, self.win.withdraw)
 
+    def restart_for_update(self):
+        """Закрыть программу и запустить снова, чтобы скачанное обновление установилось."""
+        import updater
+        try:
+            subprocess.Popen(
+                [sys.executable, "--restart-after", str(os.getpid())],
+                close_fds=True,
+                env=updater.child_env(),
+            )
+        except Exception:
+            log(traceback.format_exc())
+        self.quit()
+
     def quit(self):
         if map_bridge:
             try:
@@ -2186,7 +2199,7 @@ class App:
             return
         if self.update_win is None or not self.update_win.alive():
             import updater
-            self.update_win = updater.UpdateDialog(self.root, allow_hide=True)
+            self.update_win = updater.UpdateDialog(self.root, allow_hide=True, on_restart=self.restart_for_update)
         self.update_win.set(text, pct)
         if "скачано" in text and self.tray:
             try:
@@ -2225,6 +2238,9 @@ if __name__ == "__main__":
         if len(sys.argv) >= 3 and sys.argv[1] == "--finish-update":
             import updater
             updater.finish_update(int(sys.argv[2]))
+        elif len(sys.argv) >= 3 and sys.argv[1] == "--restart-after":
+            import updater
+            updater.relaunch_after(int(sys.argv[2]))
         elif len(sys.argv) == 5 and sys.argv[1] == "--check":
             store.adopt_old_files()
             self_check(*sys.argv[2:])

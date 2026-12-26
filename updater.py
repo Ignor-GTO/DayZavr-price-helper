@@ -166,11 +166,13 @@ class UpdateDialog:
     WIDTH = 420
     BAR_W = 372
 
-    def __init__(self, master=None, allow_hide=False):
+    def __init__(self, master=None, allow_hide=False, on_restart=None):
         import tkinter as tk
 
         self.tk = tk
         self.owned = master is None
+        self.on_restart = on_restart
+        self.hidden = False
         self.win = tk.Tk() if self.owned else tk.Toplevel(master)
         self.win.withdraw()
         self.win.overrideredirect(True)
@@ -198,17 +200,43 @@ class UpdateDialog:
                             font=("Segoe UI", 11, "bold"), anchor="e")
         self.pct.pack(fill="x", pady=(8, 0))
 
+        self.actions = tk.Frame(body, bg="#161a1d")
+        self.actions.pack(fill="x", pady=(12, 0))
+        self.restart_btn = None
+        if on_restart:
+            self.restart_btn = self._button(self.actions, "Перезапустить", self._restart, accent=True)
         if allow_hide:
-            hide = tk.Label(body, text="Скрыть", bg="#161a1d", fg="#9aa3aa",
-                            font=("Segoe UI", 10), cursor="hand2")
-            hide.pack(anchor="e", pady=(10, 0))
-            hide.bind("<Button-1>", lambda _e: self.win.withdraw())
+            self._button(self.actions, "Скрыть", self.hide).pack(side="right")
 
         self.win.update_idletasks()
         self._center()
         self.win.deiconify()
         self.win.lift()
         self.pump()
+
+    def _button(self, parent, text, command, accent=False):
+        return self.tk.Button(
+            parent, text=text, command=command, cursor="hand2",
+            bg="#ff7a2f" if accent else "#1b1c20",
+            fg="#1a100c" if accent else "#f3efe8",
+            activebackground="#ff8d4d" if accent else "#3a2418",
+            activeforeground="#1a100c" if accent else "#f3efe8",
+            relief="flat", bd=0, padx=12, pady=4,
+            font=("Segoe UI", 10, "bold" if accent else "normal"),
+        )
+
+    def hide(self):
+        self.hidden = True
+        try:
+            self.win.withdraw()
+        except Exception:
+            pass
+
+    def _restart(self):
+        if self.restart_btn:
+            self.restart_btn.config(state="disabled", text="Перезапуск…")
+        if self.on_restart:
+            self.on_restart()
 
     def alive(self):
         try:
@@ -218,8 +246,8 @@ class UpdateDialog:
 
     def _center(self):
         self.win.update_idletasks()
-        w = max(self.win.winfo_width(), self.WIDTH)
-        h = max(self.win.winfo_height(), 1)
+        w = max(self.win.winfo_reqwidth(), self.WIDTH)
+        h = max(self.win.winfo_reqheight(), 1)
         x = max(0, (self.win.winfo_screenwidth() - w) // 2)
         y = max(0, (self.win.winfo_screenheight() - h) // 2)
         self.win.geometry(f"{w}x{h}+{x}+{y}")
@@ -235,7 +263,17 @@ class UpdateDialog:
         else:
             self.pct.config(text="")
             self.bar.coords(self.fill, 0, 0, 0, 14)
-        if not self.win.winfo_viewable():
+        ready = "скачано" in (text or "")
+        if self.restart_btn:
+            if ready:
+                self.restart_btn.pack(side="left")
+            else:
+                self.restart_btn.pack_forget()
+        # Скрытое окно не открываем снова на каждом проценте загрузки.
+        # Когда файл скачан, показываем его ещё раз — там кнопка перезапуска.
+        if ready:
+            self.hidden = False
+        if not self.hidden and not self.win.winfo_viewable():
             self.win.deiconify()
         self._center()
         self.pump()
@@ -315,6 +353,14 @@ def finish_update(pid: int) -> None:
     if dialog is not None:
         dialog.win.after(800, dialog.close)
         dialog.win.mainloop()
+
+
+def relaunch_after(pid: int) -> None:
+    """Дождаться выхода текущей копии и запустить программу снова, уже с установкой обновления."""
+    deadline = time.time() + 30
+    while _pid_alive(pid) and time.time() < deadline:
+        time.sleep(0.2)
+    subprocess.Popen([str(_exe())], close_fds=True, env=child_env())
 
 
 def launch_pending() -> bool:
