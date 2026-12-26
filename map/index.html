@@ -5,7 +5,7 @@
 <title>DayzHelper — карта</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=24">
+<link rel="stylesheet" href="app/style.css?v=26">
 </head>
 <body>
 <div id="top-tabs">
@@ -204,6 +204,7 @@
       <h3>Откуда данные</h3>
       <p class="note">Сама карта, названия, лут, тиры, события и зоны собраны из файлов установленной игры и открываются без сети. Обмен с друзьями, их метки, цены из таблицы и обновление программы идут через интернет. Карту на телефоне или ноутбуке в той же сети можно открыть по ссылке или QR-коду во вкладке «Настройки».</p>
     </section>
+    <div class="side-ver app-ver">Версия:</div>
   </aside>
 
   <main id="map-wrap">
@@ -222,7 +223,7 @@
     <div id="ruler-y" class="ruler-y"></div>
     <div id="map-foot">
       <div id="peer-live" hidden></div>
-      <div id="app-ver" class="map-ver">Версия:</div>
+      <div id="app-ver" class="map-ver app-ver">Версия:</div>
       <div id="coords"></div>
     </div>
     <div id="measure-info"></div>
@@ -312,9 +313,9 @@
 </script>
 <script src="app/vendor/qrcode/qrcode.js"></script>
 <script src="app/update_live.js?v=1" defer></script>
-<script src="app/version.js?v=2" defer></script>
+<script src="app/version.js?v=3" defer></script>
 <script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=3" defer></script>
-<script src="app/map.js?v=22" defer></script>
+<script src="app/map.js?v=23" defer></script>
 </body>
 </html>

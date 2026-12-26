@@ -136,6 +136,37 @@ def push_cmd(cmd: str) -> None:
         _CMDS.append(cmd)
 
 
+_SHARE_VIEW = {}
+_SHARE_VIEW_LOCK = threading.Lock()
+
+
+def share_view() -> dict:
+    with _SHARE_VIEW_LOCK:
+        return dict(_SHARE_VIEW)
+
+
+def set_share_view(query: dict) -> dict:
+    def one(name):
+        return (query.get(name) or [""])[0]
+
+    try:
+        view = {
+            "map": one("map")[:24],
+            "zoom": float(one("zoom")),
+            "x": float(one("x")),
+            "z": float(one("z")),
+            "base": one("base")[:12],
+        }
+    except ValueError:
+        return share_view()
+    if not view["map"]:
+        return share_view()
+    with _SHARE_VIEW_LOCK:
+        _SHARE_VIEW.clear()
+        _SHARE_VIEW.update(view)
+        return dict(_SHARE_VIEW)
+
+
 def _share_path() -> Path:
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "DayZavrPrices"
     base.mkdir(parents=True, exist_ok=True)
@@ -344,6 +375,16 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/version":
             from version import APP_VERSION
             body = json.dumps({"version": APP_VERSION}, ensure_ascii=False).encode("utf-8")
+            self._send(200, body, "application/json; charset=utf-8")
+            return
+
+        if path == "/api/view":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            # Вид карты задаёт только компьютер с игрой. Телефон его читает.
+            if local and (query.get("set") or [""])[0] == "1":
+                body = json.dumps(set_share_view(query), ensure_ascii=False).encode("utf-8")
+            else:
+                body = json.dumps(share_view(), ensure_ascii=False).encode("utf-8")
             self._send(200, body, "application/json; charset=utf-8")
             return
 

@@ -18,6 +18,10 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
   background: #000c; padding: 5px 10px; border-radius: 6px;
   color: #f3efe8; font: 600 13px "Segoe UI", sans-serif; pointer-events: none;
 }
+.side-ver {
+  flex: none; margin-top: auto; padding: 8px 12px 10px; border-top: 1px solid var(--line);
+  color: var(--ink); font-weight: 700;
+}
 .row { padding: 4px 12px; }
 select, input[type=search], input:not([type]), textarea {
   width: 100%; background: var(--btn); color: var(--ink); border: 1px solid var(--line);
@@ -39,7 +43,7 @@ select:focus, input:focus, textarea:focus { border-color: #ff7a2f; }
 .tabs button { flex: 1; background: none; border: none; color: var(--mute); padding: 8px 4px;
   font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
 .tabs button.on { color: var(--ink); border-bottom-color: var(--acc); }
-.tab { display: none; padding: 4px 12px 16px; overflow-y: auto; flex: 1; }
+.tab { display: none; padding: 4px 12px 16px; overflow-y: auto; flex: 1; min-height: 0; }
 .tab.on { display: block; }
 h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--mute);
   margin: 14px 0 6px; font-weight: 600; }

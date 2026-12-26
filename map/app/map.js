@@ -217,6 +217,7 @@
     }).addTo(map);
     base.bringToBack();
     document.querySelectorAll("#base-select button").forEach((b) => b.classList.toggle("on", b.dataset.base === kind));
+    publishView();
     $("#map").style.background = kind === "paper" ? "#f2eee2" : "#0c0d10";
     $("#app").classList.toggle("paper", kind === "paper");
     if (gridLayer) gridLayer.redraw();
@@ -1313,6 +1314,39 @@
     if (!map) return;
     const c = map.getCenter();
     history.replaceState(null, "", `#${D.key}/${map.getZoom()}/${Math.round(c.lng)}/${Math.round(c.lat)}`);
+    publishView();
+  }
+
+  let viewPub = 0;
+  function publishView() {
+    if (REMOTE || !map || !D) return;
+    clearTimeout(viewPub);
+    viewPub = setTimeout(() => {
+      const c = map.getCenter();
+      const q = new URLSearchParams({
+        set: "1", map: D.key, zoom: String(map.getZoom()),
+        x: String(Math.round(c.lng)), z: String(Math.round(c.lat)),
+        base: UI.base || "",
+      });
+      fetch("/api/view?" + q.toString(), { cache: "no-store" }).catch(() => {});
+    }, 80);
+  }
+
+  let viewSeen = "";
+  async function pollShareView() {
+    if (!REMOTE || !map) return;
+    try {
+      const r = await fetch("/api/view", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (!d || !d.map || !window.DZ_DATA[d.map]) return;
+      const key = [d.map, d.zoom, d.x, d.z, d.base || ""].join("/");
+      if (key === viewSeen) return;
+      viewSeen = key;
+      if (d.map !== D.key) openMap(d.map, { zoom: +d.zoom, x: +d.x, z: +d.z });
+      else map.setView(toLL(+d.x, +d.z), +d.zoom, { animate: false });
+      if (d.base && d.base !== UI.base) setBase(d.base, false);
+    } catch {}
   }
   function readHash() {
     const m = location.hash.match(/^#(\w+)\/([\d.]+)\/(\d+)\/(\d+)/);
@@ -1901,11 +1935,14 @@
   toggleSide(REMOTE ? innerWidth >= 900 : UI.side !== false);
   if (REMOTE) {
     document.body.classList.add("remote-map");
-    gps.follow = true;
+    // Вид карты задаёт компьютер. Слежение за GPS иначе возвращает масштаб назад.
+    gps.follow = false;
     gps.on = true;
     updateGpsUi();
     pollGps();
     gps.timer = setInterval(pollGps, 350);
+    pollShareView();
+    setInterval(pollShareView, 300);
   }
   const h = readHash();
   const det = detected();

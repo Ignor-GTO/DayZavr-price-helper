@@ -33,6 +33,10 @@
     color: #f3efe8; font: 600 13px "Segoe UI", sans-serif; pointer-events: none;
   }
   #hud.collapsed ~ #app-ver { left: 10px; }
+  .side-ver {
+    flex: none; margin-top: auto; padding: 8px 12px 10px; border-top: 1px solid var(--line);
+    color: var(--ink); font-weight: 700;
+  }
   .row { padding: 4px 12px; }
   .search3d { position: relative; }
   #goto-results { display: none; position: absolute; left: 12px; right: 12px; top: 40px; z-index: 20;
@@ -57,7 +61,7 @@
   .tabs button { flex: 1; background: none; border: none; color: var(--mute); padding: 8px 4px;
     border-radius: 0; border-bottom: 2px solid transparent; }
   .tabs button.on { color: var(--ink); background: none; border-bottom-color: var(--acc); }
-  .tab { display: none; padding: 4px 12px 16px; overflow-y: auto; flex: 1; }
+  .tab { display: none; padding: 4px 12px 16px; overflow-y: auto; flex: 1; min-height: 0; }
   .tab.on { display: block; }
 
   .tab h3 {
@@ -391,10 +395,11 @@
     <div id="status" class="hint">Загрузка...</div>
     <div id="speed" class="hint" style="margin-top:4px"></div>
   </section>
+  <div class="side-ver app-ver">Версия:</div>
 </aside>
 <button id="showHud" class="icon" title="Показать панель (Num 4)">⟩</button>
 <div id="coords"></div>
-<div id="app-ver">Версия:</div>
+<div id="app-ver" class="app-ver">Версия:</div>
 <div id="update-live" hidden></div>
 <div id="turn-hint" hidden>
   <div class="th-arrow">→</div>
@@ -453,7 +458,7 @@
 <script src="data/roads_chernarus.js"></script>
 <script src="app/router.js?v=2"></script>
 <script src="app/update_live.js?v=1"></script>
-<script src="app/version.js?v=2"></script>
+<script src="app/version.js?v=3"></script>
 <script src="app/marks_sync.js?v=3"></script>
 <script src="app/peers.js?v=3"></script>
 <script type="module" src="app/3d.js?v=20"></script>
