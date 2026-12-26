@@ -196,6 +196,14 @@
   .m-place.Capital { font-size: 15px; color: #ffe8a3; }
   .m-place.City { font-size: 13px; color: #fff4d2; }
   .m-place.Local, .m-place.Hill, .m-place.Marine { font-size: 11px; color: #cfe0f0; font-weight: 500; }
+  .m-ev { position: absolute; left: 0; top: 0; line-height: 0; will-change: transform; }
+  .dz-m { display: inline-block; width: 16px; height: 16px; vertical-align: middle; pointer-events: none;
+    -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
+  .dz-plate { display: inline-grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; border-radius: 50%;
+    background: #efe6cf; border: 1px solid #000; color: #000; font-size: 14px; line-height: 1; vertical-align: middle; }
+  .ico .dz-plate { width: 18px; height: 18px; font-size: 11px; }
+  .ico .dz-plate .dz-m { width: 12px; height: 12px; }
+  .m-loot .dz-m { width: 15px; height: 15px; }
   .m-pin {
     position: absolute; left: 0; top: 0; white-space: nowrap;
     font-size: 13px; line-height: 1; padding: 2px 6px; border-radius: 10px;
@@ -461,8 +469,9 @@
 <script src="app/router.js?v=3"></script>
 <script src="app/update_live.js?v=1"></script>
 <script src="app/version.js?v=3"></script>
+<script src="app/icons.js?v=1"></script>
 <script src="app/marks_sync.js?v=3"></script>
 <script src="app/peers.js?v=3"></script>
-<script type="module" src="app/3d.js?v=29"></script>
+<script type="module" src="app/3d.js?v=30"></script>
 </body>
 </html>

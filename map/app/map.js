@@ -458,6 +458,18 @@
   $("#bp-close").onclick = () => { $("#bp-3d").src = "about:blank"; $("#bldg-panel").hidden = true; setTimeout(() => map && map.invalidateSize(), 50); };
   $("#bp-filter").oninput = renderBuildingLoot;
 
+  // Точка лута с ванильным значком. Рисуется на том же холсте: зданий тысячи, отдельные элементы тормозили бы.
+  const LootIcon = L.CircleMarker.extend({
+    _updatePath() {
+      const r = this._renderer;
+      if (!r._drawing || this._empty()) return;
+      const s = this.options.size + 3;
+      r._ctx.globalAlpha = 1;
+      r._ctx.drawImage(this.options.img, this._point.x - s / 2, this._point.y - s / 2, s, s);
+    },
+  });
+  DZIcons.loaded.then(() => refreshLoot());
+
   function refreshLoot() {
     if (!lootLayer) return;
     lootLayer.clearLayers();
@@ -472,9 +484,16 @@
       const u = p.usage.find((x) => on.has(x));
       if (!u) continue;
       if (cats.size && !p.cats.some((c) => cats.has(c))) continue;
+      const color = (USAGE[u] || [0, "#ccc"])[1];
+      const size = r < 2 ? 0 : r < 4 ? 11 : r < 6 ? 14 : 18;   // издалека значок не разобрать, там точки
+      const img = size && DZIcons.canvas(u, color, size);
+      if (img) {
+        new LootIcon(toLL(at[0], at[1]), { renderer, radius: size / 2, weight: 1, img, size, proto: p, at }).addTo(lootLayer);
+        continue;
+      }
       L.circleMarker(toLL(at[0], at[1]), {
         renderer, radius: r, color: "#000", weight: 1, opacity: 0.7,
-        fillColor: (USAGE[u] || [0, "#ccc"])[1], fillOpacity: 0.9, proto: p, at,
+        fillColor: color, fillOpacity: 0.9, proto: p, at,
       }).addTo(lootLayer);
     }
   }
@@ -491,7 +510,7 @@
           .bindTooltip(`${esc(label)}<br><small>радиус 120 м · ${fmtPos(x, z)}</small>`).addTo(g);
       }
       L.marker(toLL(x, z), {
-        icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div class="ev-icon">${icon}</div>` }),
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div class="ev-icon">${DZIcons.event(name, icon)}</div>` }),
         keyboard: false,
       }).bindTooltip(`${esc(label)}<br><small>${fmtPos(x, z)}</small>`, { direction: "top", offset: [0, -12] }).addTo(g);
     }
@@ -539,7 +558,7 @@
     i.checked = on;
     i.addEventListener("change", () => change(i.checked));
     l.append(i);
-    if (dot) { const d = el("span", "dot"); d.style.background = dot; l.append(d); }
+    if (dot && !ico) { const d = el("span", "dot"); d.style.background = dot; l.append(d); }
     if (ico) l.append(el("span", "ico", ico));
     l.append(el("span", "", esc(label)));
     if (count != null) l.append(el("span", "n", count));
@@ -611,7 +630,7 @@
       for (const n of list) {
         const [label, icon] = EVENTS[n] || [n, "•"];
         const cb = checkRow(block.body, {
-          label, ico: icon, count: D.events[n].length, on: UI.events.includes(n),
+          label, ico: DZIcons.event(n, icon), count: D.events[n].length, on: UI.events.includes(n),
           change(v) {
             setIn(UI.events, n, v);
             toggleGroup("ev:" + n, v, () => eventLayer(n));
@@ -687,7 +706,7 @@
       for (const u of list) {
         const [label, color] = USAGE[u] || [u, "#ccc"];
         boxes.push(checkRow(block.body, {
-          label, dot: color, count: counts[u], on: UI.usages.includes(u),
+          label, dot: color, ico: DZIcons.usage(u, color), count: counts[u], on: UI.usages.includes(u),
           change(v) { setIn(UI.usages, u, v); refreshLoot(); syncMaster(block.master, boxes); },
         }));
       }
@@ -879,6 +898,16 @@
   function unshareMark(id) { if (window.DZMarks) DZMarks.remove(D.key, id).catch(() => {}); }
   function sharedMarks() { return window.DZMarks ? DZMarks.shared(D.key) : []; }
 
+  // Игроки лежат в своих слоях выше всех меток: иначе в толпе меток их не видно.
+  function topPane(name, z) {
+    if (!map.getPane(name)) map.createPane(name).style.zIndex = z;
+    return name;
+  }
+
+  function markHtml(cls, color, icon, title) {
+    return `<div class="mark"><div class="${cls}" style="background:${color}"><span>${icon}</span></div>${title ? `<div class="pin-label">${esc(title)}</div>` : ""}</div>`;
+  }
+
   function drawMarks() {
     markLayer.clearLayers();
     for (const m of marks) {
@@ -886,10 +915,10 @@
         draggable: true, keyboard: false,
         icon: L.divIcon({
           className: "", iconSize: [0, 0],
-          html: `<div class="pin" style="background:${m.color}"><span>${m.icon}</span></div>${m.name ? `<div class="pin-label">${esc(m.name)}</div>` : ""}`,
+          html: markHtml("pin", m.color, m.icon, m.name),
         }),
       }).addTo(markLayer);
-      mk.bindTooltip(`${esc(m.name || "Метка")}${m.note ? `<br><small>${esc(m.note)}</small>` : ""}<br><small>${fmtPos(m.x, m.z)}</small>`, { direction: "top", offset: [0, -36] });
+      mk.bindTooltip(`${esc(m.name || "Метка")}${m.note ? `<br><small>${esc(m.note)}</small>` : ""}<br><small>${fmtPos(m.x, m.z)}</small>`, { direction: "top", offset: [0, m.name ? -58 : -36] });
       mk.on("click", () => editMark(m));
       mk.on("dragend", () => {
         const ll = mk.getLatLng();
@@ -905,10 +934,10 @@
         draggable: false, keyboard: false,
         icon: L.divIcon({
           className: "", iconSize: [0, 0],
-          html: `<div class="pin shared" style="background:${m.color || "#ff7a2f"}"><span>${esc(m.icon || "⭐")}</span></div><div class="pin-label">${esc(title)}</div>`,
+          html: markHtml("pin shared", m.color || "#ff7a2f", esc(m.icon || "⭐"), title),
         }),
       }).addTo(markLayer);
-      mk.bindTooltip(`${esc(title)}${m.note ? `<br><small>${esc(m.note)}</small>` : ""}<br><small>${fmtPos(m.x, m.z)}</small>`, { direction: "top", offset: [0, -36] });
+      mk.bindTooltip(`${esc(title)}${m.note ? `<br><small>${esc(m.note)}</small>` : ""}<br><small>${fmtPos(m.x, m.z)}</small>`, { direction: "top", offset: [0, -58] });
       mk.on("click", () => goTo({ x: m.x, z: m.z, zoom: 5 }));
     }
     const list = $("#mark-list");
@@ -1401,6 +1430,10 @@
     write();
   }
 
+  // Ответ обязательно дочитываем: под каждый непрочитанный WebView2 держит буфер 2 МБ,
+  // при отправке 5 раз в секунду за полтора часа набегало 26 ГБ и карта вставала.
+  const ping = (url) => fetch(url, { cache: "no-store" }).then((r) => r.arrayBuffer()).catch(() => {});
+
   let viewPub = 0;
   function publishView() {
     if (REMOTE || !map || !D) return;
@@ -1412,7 +1445,7 @@
         x: String(Math.round(c.lng)), z: String(Math.round(c.lat)),
         base: UI.base || "",
       });
-      fetch("/api/view?" + q.toString(), { cache: "no-store" }).catch(() => {});
+      ping("/api/view?" + q.toString());
     }, 80);
   }
 
@@ -1651,7 +1684,7 @@
     if (q === navPubKey && now - navPubAt < 200) return;
     navPubKey = q;
     navPubAt = now;
-    fetch("/api/nav?" + q, { cache: "no-store" }).catch(() => {});
+    ping("/api/nav?" + q);
   }
 
   function updateTurnHint() {
@@ -1779,7 +1812,7 @@
     if (!gps.on) return;
     try {
       const r = await fetch(GPS_URL, { cache: "no-store" });
-      if (!r.ok) throw new Error("HTTP " + r.status);
+      if (!r.ok) { await r.arrayBuffer(); throw new Error("HTTP " + r.status); }
       const d = await r.json();
       gps.errShown = false;
       if (d.ok && typeof d.x === "number" && typeof d.z === "number") {
@@ -1809,9 +1842,9 @@
         }
         if (!gps.marker || !map.hasLayer(gps.marker)) {
           const html = `<div class="gps-pin"><div class="gps-ring"></div><div class="gps-arrow" style="display:none"></div><div class="gps-dot"></div></div>`;
-          const ic = L.divIcon({ className: "", html, iconSize: [22, 22], iconAnchor: [11, 11] });
+          const ic = L.divIcon({ className: "", html, iconSize: [30, 30], iconAnchor: [15, 15] });
           if (gps.marker) gps.marker.remove();
-          gps.marker = L.marker(L.latLng(d.z, d.x), { icon: ic, zIndexOffset: 2000, interactive: false }).addTo(map);
+          gps.marker = L.marker(L.latLng(d.z, d.x), { icon: ic, pane: topPane("me", 645), interactive: false }).addTo(map);
         }
         if (!gps.raf) gps.raf = requestAnimationFrame(gpsAnimate);
         if (!gps.navTimer) gps.navTimer = setInterval(updateTurnHint, 200);
@@ -1836,11 +1869,11 @@
     gps.on = !gps.on;
     gps.errShown = false;
     if (gps.on) {
-      if (!REMOTE) fetch("/api/gps/start", { cache: "no-store" }).catch(() => {});
+      if (!REMOTE) ping("/api/gps/start");
       pollGps();
       gps.timer = setInterval(pollGps, 100);
     } else {
-      if (!REMOTE) fetch("/api/gps/stop", { cache: "no-store" }).catch(() => {});
+      if (!REMOTE) ping("/api/gps/stop");
       clearInterval(gps.timer); gps.timer = null;
       clearInterval(gps.navTimer); gps.navTimer = null;
       if (gps.marker) { gps.marker.remove(); gps.marker = null; }
@@ -1875,7 +1908,7 @@
   async function pollCmds() {
     try {
       const r = await fetch("/api/cmds", { cache: "no-store" });
-      if (!r.ok) { if (appCmds !== true) appCmds = false; return; }
+      if (!r.ok) { await r.arrayBuffer(); if (appCmds !== true) appCmds = false; return; }
       appCmds = true;
       const d = await r.json();
       for (const c of (d.cmds || [])) {
@@ -1916,14 +1949,22 @@
     if (!map.hasLayer(peer.layer)) peer.layer.addTo(map);
     peer.layer.clearLayers();
     const list = window.DZPeers ? DZPeers.others() : [];
+    const rot = gps.rot && typeof gps.dispHeading === "number" ? gps.dispHeading * Math.PI / 180 : 0;
     for (const p of list) {
       const off = !!p.off;
-      const html = `<div class="peer-pin${off ? " off" : ""}"><div class="peer-dot"></div><div class="peer-name">${esc(p.n)}</div></div>`;
-      const mk = L.marker(L.latLng(p.z, p.x), {
-        icon: L.divIcon({ className: "peer-icon", html, iconSize: [96, 40], iconAnchor: [48, 20] }),
-        interactive: off, zIndexOffset: off ? 1800 : 1900,
+      // Ник ставим с дальней от себя стороны, чтобы он не закрывал свою точку.
+      const up = gps.on && gps.pos && (p.x - gps.pos[0]) * Math.sin(rot) + (p.z - gps.pos[1]) * Math.cos(rot) > 0;
+      const html = `<div class="peer-pin${off ? " off" : ""}"><div class="peer-dot"></div></div>`;
+      // Ник отдельно и выше своей стрелки: иначе она закрывает имя друга, который стоит рядом.
+      L.marker(L.latLng(p.z, p.x), {
+        icon: L.divIcon({ className: "peer-icon", html: `<div class="peer-pin${off ? " off" : ""}${up ? " up" : ""}"><div class="peer-name">${esc(p.n)}</div></div>`, iconSize: [0, 0] }),
+        interactive: false, keyboard: false, pane: topPane("peernames", 648), zIndexOffset: off ? 0 : 5000,
       }).addTo(peer.layer);
-      if (off) mk.bindTooltip(p.me ? "Ты офлайн" : "Игрок офлайн", { direction: "top", className: "peer-tip", opacity: 1 });
+      const mk = L.marker(L.latLng(p.z, p.x), {
+        icon: L.divIcon({ className: "peer-icon", html, iconSize: [0, 0] }),
+        interactive: off, pane: topPane("peers", 640), zIndexOffset: off ? 0 : 5000,
+      }).addTo(peer.layer);
+      if (off) mk.bindTooltip(p.me ? "Ты офлайн" : "Игрок офлайн", { direction: "top", offset: [0, -14], className: "peer-tip", opacity: 1 });
     }
   }
   function refreshPeerButton() {

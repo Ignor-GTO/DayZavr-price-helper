@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 
 const qs = new URLSearchParams(location.search);
+// Ответ дочитываем: под каждый непрочитанный WebView2 держит буфер 2 МБ, память утекала гигабайтами.
+const ping3D = url => fetch(url, { cache: 'no-store' }).then(r => r.arrayBuffer()).catch(() => {});
 const KEY = qs.get('map') || 'chernarus';
 const RENDER = qs.get('render') === '2d';    // режим съёмки 2D-тайлов сверху (tools\render_2d.py)
 const BASE = `data/3d/${KEY}/`;
@@ -1304,10 +1306,10 @@ function rebuildMarkers() {
   markerLayer.innerHTML = '';
   activePins = [];
   if (!MAP_DATA) return;
-  const addPin = (x, z, cls, text, maxD, hOff = 18) => {
+  const addPin = (x, z, cls, text, maxD, hOff = 18, html = '') => {
     const el = document.createElement('div');
     el.className = cls;
-    el.textContent = text;
+    if (html) el.innerHTML = html; else el.textContent = text;
     el.style.display = 'none';
     markerLayer.appendChild(el);
     activePins.push({ x, y: groundY(x, z) + hOff, z: -z, el, maxD });
@@ -1377,8 +1379,9 @@ function rebuildMarkers() {
   renderMarksList3D();
   for (const ev of F.events) {
     const meta = EV_META[ev] || [ev, '📍', 'other'];
+    const html = window.DZIcons.event(ev, meta[1]);
     for (const pt of (MAP_DATA.events && MAP_DATA.events[ev]) || []) {
-      addPin(pt[0], pt[1], 'm-pin', meta[1], 3500, 8);
+      addPin(pt[0], pt[1], 'm-ev', meta[1], 3500, 8, html);
     }
   }
   if (F.zones.has('areas')) {
@@ -1395,7 +1398,7 @@ function rebuildMarkers() {
       if (F.cats.size && !pr.cats.some(c => F.cats.has(c))) continue;
       const el = document.createElement('div');
       el.className = 'm-pin m-loot';
-      el.textContent = '●';
+      el.innerHTML = window.DZIcons.usage(u, (USAGE[u] && USAGE[u][1]) || '#fff') || '●';
       el.style.color = (USAGE[u] && USAGE[u][1]) || '#fff';
       el.style.fontSize = '11px';
       el.style.padding = '2px 4px';
@@ -1607,7 +1610,7 @@ function initFilters() {
     cb.onchange = () => { onChange(cb.checked); saveUIState(); };
     lb.append(cb);
     if (dot) { const d = document.createElement('span'); d.className = 'dot'; d.style.background = dot; lb.append(d); }
-    if (ico) { const s = document.createElement('span'); s.className = 'ico'; s.textContent = ico; lb.append(s); }
+    if (ico) { const s = document.createElement('span'); s.className = 'ico'; s.innerHTML = ico; lb.append(s); }
     lb.append(document.createTextNode(label));
     if (cnt != null) { const s = document.createElement('span'); s.className = 'n'; s.textContent = cnt; lb.append(s); }
     curBox.append(lb);
@@ -1643,7 +1646,8 @@ function initFilters() {
       for (const k of list) { if (on) F.events.add(k); else F.events.delete(k); }
     });
     for (const k of list) {
-      const [label, ico] = EV_META[k] || [k, '•'];
+      const [label, symbol] = EV_META[k] || [k, '•'];
+      const ico = window.DZIcons.event(k, symbol);
       boxes.push(addChk(label, F.events.has(k), evs[k].length, v => {
         v ? F.events.add(k) : F.events.delete(k);
         rebuildMarkers();
@@ -1709,7 +1713,7 @@ function initFilters() {
           v ? F.usages.add(u) : F.usages.delete(u);
           rebuildMarkers();
           syncMaster3(head._master, boxes);
-        }, { dot });
+        }, { dot: window.DZIcons.usage(u, dot) ? null : dot, ico: window.DZIcons.usage(u, dot) });
         boxes.push(cb);
         uCbs.push([u, cb]);
       }
@@ -2674,7 +2678,7 @@ function publishNav3D(turn, trip) {
   if (q === navPubKey3D && now - navPubAt3D < 200) return;
   navPubKey3D = q;
   navPubAt3D = now;
-  fetch('/api/nav?' + q, { cache: 'no-store' }).catch(() => {});
+  ping3D('/api/nav?' + q);
 }
 
 function updateTurnHint3D() {
@@ -2841,12 +2845,12 @@ function toggleGps3D() {
   gps3D.errShown = false;
   setFollowRebuildMode(gps3D.on && gps3D.follow);
   if (gps3D.on) {
-    if (!REMOTE_3D) fetch('/api/gps/start', { cache: 'no-store' }).catch(() => {});
+    if (!REMOTE_3D) ping3D('/api/gps/start');
     gps3D.lastPos = null;
     pollGps3D();
     gps3D.timer = setInterval(pollGps3D, 100);
   } else {
-    if (!REMOTE_3D) fetch('/api/gps/stop', { cache: 'no-store' }).catch(() => {});
+    if (!REMOTE_3D) ping3D('/api/gps/stop');
     clearInterval(gps3D.timer); gps3D.timer = null;
     if (gps3D.grp) gps3D.grp.visible = false;
     gps3D.pos = null; gps3D.lastPos = null; gps3D.target = null; gps3D.disp = null; gps3D.course = null;

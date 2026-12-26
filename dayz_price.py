@@ -1044,6 +1044,7 @@ class App:
         self.nav_on = False
         self.nav_drawn = None
         self.nav_area = None
+        self.nav_xy = (0, 0)
         self.tray = None
         self.update_busy = False
         self.update_lock = threading.Lock()
@@ -1282,7 +1283,9 @@ class App:
         self.nav_plate = plate
         self.nav_line = tk.Canvas(plate, width=368, height=56, bg=CLEAR, highlightthickness=0)
         self.nav_line.pack(padx=(6, 10), pady=2)
-        for w in (self.nav, row, plate, self.nav_man, self.nav_arrow, text, self.nav_dist, self.nav_text, self.nav_line):
+        # Прозрачные места окна мышку не ловят, поэтому за фон блока тянут его подложку.
+        for w in (self.nav, row, plate, self.nav_man, self.nav_arrow, text, self.nav_dist, self.nav_text, self.nav_line,
+                  self.nav_back_man, self.nav_back_plate):
             w.bind("<Button-1>", self.nav_drag_start)
             w.bind("<B1-Motion>", self.nav_drag_move)
             w.bind("<ButtonRelease-1>", self.nav_drag_end)
@@ -1398,7 +1401,8 @@ class App:
             plate_x, y = (gw - plate_w) // 2, 16
         plate_x = max(turn_w, min(plate_x, max(turn_w, gw - plate_w)))
         y = max(0, min(y, max(0, gh - h)))
-        self.nav.geometry(f"{w}x{h}+{gx + plate_x - turn_w}+{gy + y}")
+        self.nav_xy = gx + plate_x - turn_w, gy + y
+        self.nav.geometry(f"{w}x{h}+{self.nav_xy[0]}+{self.nav_xy[1]}")
         if self.nav.winfo_viewable():
             self.place_nav_back()
 
@@ -1413,12 +1417,16 @@ class App:
                 if back.winfo_viewable():
                     back.withdraw()
                 continue
-            back.geometry(f"{widget.winfo_width()}x{widget.winfo_height()}+{widget.winfo_rootx()}+{widget.winfo_rooty()}")
+            x = self.nav_xy[0] + self.nav_row.winfo_x() + widget.winfo_x()
+            y = self.nav_xy[1] + self.nav_row.winfo_y() + widget.winfo_y()
+            back.geometry(f"{widget.winfo_width()}x{widget.winfo_height()}+{x}+{y}")
+            # Без этого lift и -topmost ниже возвращают окно на старое место.
+            back.update_idletasks()
             if not back.winfo_viewable():
                 back.deiconify()
             back.lift()
             back.attributes("-topmost", True)
-            make_overlay(back, True, True)
+            make_overlay(back, not self.nav_movable, True)
         self.nav.lift()
 
     def set_nav_alpha(self):
@@ -1506,10 +1514,22 @@ class App:
         else:
             self.nav_man.pack_forget()
 
+    def nav_sample(self, state):
+        """В настройках блоки видны всегда, чтобы их можно было двигать. Чего нет сейчас, показываем примером."""
+        state = dict(state)
+        if not state.get("on"):
+            state.update(on=True, man=False, mode="car", left=2400, pct=35, car=180, run=480, walk=1200)
+        if not state.get("man"):
+            state.update(man=True, ang=90, dist=120, text="пример")
+        return state
+
     def watch_nav(self):
         try:
             state = map_bridge.nav_state() if map_bridge else {"on": False}
             self.nav_area = dayz_rect()
+            if map_bridge and self.interactive and self.tab != "main":
+                state = self.nav_sample(state)
+                self.nav_area = self.nav_area or self.area()
             show = bool(state.get("on") and self.nav_area)
             if show:
                 man = bool(state.get("man"))
@@ -2051,13 +2071,14 @@ class App:
                     self.panel_mode()
             nav = self.nav
             nav_on = bool(nav.winfo_viewable()
-                          and (self.nav_drag or (self.left_shift() and not world_view()
+                          and (self.nav_drag or (self.left_shift() and (self.interactive or not world_view())
                                and 0 <= x - nav.winfo_rootx() < nav.winfo_width()
                                and 0 <= y - nav.winfo_rooty() < nav.winfo_height())))
             if nav_on != self.nav_movable:
                 self.nav_movable = nav_on
-                if nav.winfo_viewable():
-                    make_overlay(nav, not self.nav_movable, True)
+                for win in (nav, self.nav_back_man, self.nav_back_plate):
+                    if win.winfo_viewable():
+                        make_overlay(win, not self.nav_movable, True)
         except Exception as e:
             log(f"shift: {e}")
         self.root.after(40, self.watch_shift)
@@ -2128,6 +2149,7 @@ class App:
             take_focus(hwnd(self.panel))  # игра отпустит курсор
         else:
             self.drag = None
+            self.nav_drag_stop()
             self.tabs.pack_forget()
             self.hint.pack_forget()
             self.set_tab("main")
