@@ -220,6 +220,7 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .sv-card input { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #343230; background: #0c0d10; color: #f3efe8; font-size: 13px; }
 .sv-sub { margin-top: 4px; font-size: 12px; color: #979490; }
 .sv-actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.sv-actions .chk { margin: 0; font-size: 13px; font-weight: 600; }
 .sv-actions button { background: #ff7a2f; color: #1a100c; border: 1px solid #ff7a2f; border-radius: 6px; padding: 8px 16px; font: 600 13px "Segoe UI", sans-serif; cursor: pointer; }
 .sv-actions button:hover { background: #ff8d4d; }
 .sv-status { font-size: 13px; color: #979490; }

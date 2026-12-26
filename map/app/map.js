@@ -1732,14 +1732,15 @@
   $("#peer-sync")?.addEventListener("click", () => setPeerOn(localStorage.getItem("dzmap.peer_on") !== "1"));
 
   function drawShare(info) {
-    const on = !!(info && info.on && info.url);
-    const btn = $("#share-toggle");
+    const checked = !!(info && info.on);
+    const on = !!(checked && info.url);
     const box = $("#share-box");
     const status = $("#share-status");
-    if (btn) btn.textContent = on ? "Выключить трансляцию" : "Включить трансляцию";
+    const tick = $("#share-on");
+    if (tick) tick.checked = checked;
     if (box) box.hidden = !on;
     if (!on) {
-      if (status) status.textContent = info && info.on && !info.url ? "Нет адреса в локальной сети" : "";
+      if (status) status.textContent = checked && !info.url ? "Нет адреса в локальной сети" : "";
       return;
     }
     if ($("#share-url")) $("#share-url").value = info.url;
@@ -1764,13 +1765,14 @@
       if (status) status.textContent = "Трансляция доступна, когда карта открыта из DayzHelper";
     }
   }
-  $("#share-toggle")?.addEventListener("click", async () => {
-    const on = $("#share-toggle").textContent.indexOf("Выключить") === 0;
+  $("#share-on")?.addEventListener("change", async () => {
+    const tick = $("#share-on");
     try {
-      const r = await fetch(on ? "/api/share/stop" : "/api/share/start", { cache: "no-store" });
+      const r = await fetch(tick.checked ? "/api/share/start" : "/api/share/stop", { cache: "no-store" });
       if (!r.ok) throw new Error("share");
       drawShare(await r.json());
     } catch {
+      if (tick) tick.checked = !tick.checked;
       const status = $("#share-status");
       if (status) status.textContent = "Не удалось переключить трансляцию";
     }

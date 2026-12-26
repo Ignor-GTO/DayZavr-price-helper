@@ -5,7 +5,7 @@
 <title>DayzHelper — карта</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=21">
+<link rel="stylesheet" href="app/style.css?v=22">
 </head>
 <body>
 <div id="top-tabs">
@@ -43,7 +43,7 @@
     <h2>📱 Карта на другом устройстве</h2>
     <p class="sv-hint">Если монитор один, карту можно открыть на телефоне, планшете или ноутбуке в этой же сети. Компьютер с игрой и второе устройство должны быть подключены к одному Wi‑Fi или роутеру.</p>
     <div class="sv-actions">
-      <button id="share-toggle" type="button">Включить трансляцию</button>
+      <label class="chk" for="share-on"><input type="checkbox" id="share-on"> Транслировать</label>
       <span id="share-status" class="sv-status"></span>
     </div>
     <div id="share-box" class="sv-share" hidden>
@@ -314,6 +314,6 @@
 <script src="app/version.js?v=1" defer></script>
 <script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=3" defer></script>
-<script src="app/map.js?v=21" defer></script>
+<script src="app/map.js?v=22" defer></script>
 </body>
 </html>
