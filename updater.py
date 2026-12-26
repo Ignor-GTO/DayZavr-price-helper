@@ -160,38 +160,118 @@ def _pid_alive(pid: int) -> bool:
     return bool(ok) and code.value == 259  # STILL_ACTIVE
 
 
+class UpdateDialog:
+    """Окно хода обновления: без рамки Windows, по центру экрана, с полосой прогресса."""
+
+    WIDTH = 420
+    BAR_W = 372
+
+    def __init__(self, master=None, allow_hide=False):
+        import tkinter as tk
+
+        self.tk = tk
+        self.owned = master is None
+        self.win = tk.Tk() if self.owned else tk.Toplevel(master)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.configure(bg="#ff7a2f")
+        self.win.resizable(False, False)
+
+        body = tk.Frame(self.win, bg="#161a1d", padx=22, pady=18)
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+
+        tk.Label(body, text="Обновление DayZavr", bg="#161a1d", fg="#f3efe8",
+                 font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x")
+        self.label = tk.Label(body, text="", bg="#161a1d", fg="#d5dbe0",
+                              font=("Segoe UI", 11), anchor="w", justify="left",
+                              wraplength=self.BAR_W)
+        self.label.pack(fill="x", pady=(10, 12))
+
+        row = tk.Frame(body, bg="#161a1d")
+        row.pack(fill="x")
+        self.bar = tk.Canvas(row, width=self.BAR_W, height=14, bg="#2a3136",
+                             highlightthickness=0, bd=0)
+        self.bar.pack(side="left")
+        self.fill = self.bar.create_rectangle(0, 0, 0, 14, fill="#3fae62", width=0)
+        self.pct = tk.Label(body, text="", bg="#161a1d", fg="#f3efe8",
+                            font=("Segoe UI", 11, "bold"), anchor="e")
+        self.pct.pack(fill="x", pady=(8, 0))
+
+        if allow_hide:
+            hide = tk.Label(body, text="Скрыть", bg="#161a1d", fg="#9aa3aa",
+                            font=("Segoe UI", 10), cursor="hand2")
+            hide.pack(anchor="e", pady=(10, 0))
+            hide.bind("<Button-1>", lambda _e: self.win.withdraw())
+
+        self.win.update_idletasks()
+        self._center()
+        self.win.deiconify()
+        self.win.lift()
+        self.pump()
+
+    def alive(self):
+        try:
+            return bool(self.win.winfo_exists())
+        except Exception:
+            return False
+
+    def _center(self):
+        self.win.update_idletasks()
+        w = max(self.win.winfo_width(), self.WIDTH)
+        h = max(self.win.winfo_height(), 1)
+        x = max(0, (self.win.winfo_screenwidth() - w) // 2)
+        y = max(0, (self.win.winfo_screenheight() - h) // 2)
+        self.win.geometry(f"{w}x{h}+{x}+{y}")
+
+    def set(self, text, pct=None):
+        if not self.alive():
+            return
+        self.label.config(text=text or "")
+        if isinstance(pct, (int, float)):
+            value = max(0, min(100, int(pct)))
+            self.pct.config(text=f"{value}%")
+            self.bar.coords(self.fill, 0, 0, int(self.BAR_W * value / 100), 14)
+        else:
+            self.pct.config(text="")
+            self.bar.coords(self.fill, 0, 0, 0, 14)
+        if not self.win.winfo_viewable():
+            self.win.deiconify()
+        self._center()
+        self.pump()
+
+    def pump(self):
+        try:
+            self.win.update_idletasks()
+            self.win.update()
+        except Exception:
+            pass
+
+    def close(self):
+        try:
+            self.win.destroy()
+        except Exception:
+            pass
+
+
 def _install_window():
     """Окно на время подмены exe. Если графики нет, установка идёт молча."""
     try:
-        import tkinter as tk
+        dialog = UpdateDialog(allow_hide=False)
     except Exception:
-        return None, None, None
-    root = tk.Tk()
-    root.title("DayZavr — обновление")
-    root.attributes("-topmost", True)
-    root.resizable(False, False)
-    root.configure(bg="#1c2124")
-    label = tk.Label(root, text="Устанавливается обновление…", bg="#1c2124", fg="#f3efe8",
-                     font=("Segoe UI", 11), padx=18, pady=14)
-    label.pack()
-    root.update_idletasks()
-    w, h = root.winfo_width(), root.winfo_height()
-    x = root.winfo_screenwidth() - w - 24
-    y = root.winfo_screenheight() - h - 72
-    root.geometry(f"+{x}+{y}")
-    root.update()
-    return root, label, tk
+        return None
+    dialog.set("Устанавливается обновление…", None)
+    return dialog
 
 
 def finish_update(pid: int) -> None:
     """Дождаться выхода старой программы, подменить exe и запустить новую."""
-    root, label, tk = _install_window()
+    dialog = _install_window()
 
-    def say(text):
-        if label is None:
+    def say(text, pct=None):
+        if dialog is None:
             return
-        label.config(text=text)
-        root.update()
+        dialog.set(text, pct)
 
     exe = _exe()
     new = _pending()
@@ -200,8 +280,8 @@ def finish_update(pid: int) -> None:
         say("Устанавливается обновление…")
         time.sleep(0.25)
     if not new.is_file():
-        if root is not None:
-            root.destroy()
+        if dialog is not None:
+            dialog.close()
         return
     bak = exe.with_name(exe.name + ".old")
     replaced = False
@@ -218,23 +298,23 @@ def finish_update(pid: int) -> None:
             time.sleep(0.25)
     if not replaced:
         say("Не удалось установить обновление")
-        if root is not None:
-            root.after(4000, root.destroy)
-            root.mainloop()
+        if dialog is not None:
+            dialog.win.after(4000, dialog.close)
+            dialog.win.mainloop()
         return
     try:
         _sha_file().unlink(missing_ok=True)
     except OSError:
         pass
-    say("Обновление установлено, запускаю программу…")
+    say("Обновление установлено, запускаю программу…", 100)
     subprocess.Popen([str(exe)], close_fds=True, env=child_env())
     try:
         bak.unlink(missing_ok=True)
     except OSError:
         pass
-    if root is not None:
-        root.after(800, root.destroy)
-        root.mainloop()
+    if dialog is not None:
+        dialog.win.after(800, dialog.close)
+        dialog.win.mainloop()
 
 
 def launch_pending() -> bool:

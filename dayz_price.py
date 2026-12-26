@@ -2179,32 +2179,10 @@ class App:
                 pass
         if not text:
             return
-        if self.update_win is None or not self.update_win.winfo_exists():
-            win = tk.Toplevel(self.root)
-            win.title("DayZavr — обновление")
-            win.attributes("-topmost", True)
-            win.resizable(False, False)
-            win.configure(bg="#1c2124")
-            self.update_lbl = tk.Label(win, text=text, bg="#1c2124", fg="#f3efe8",
-                                       font=("Segoe UI", 11), padx=16, pady=(12, 6),
-                                       justify="left", wraplength=320)
-            self.update_lbl.pack(fill="x")
-            self.update_bar = tk.Canvas(win, width=320, height=10, bg="#2a3136",
-                                        highlightthickness=0)
-            self.update_bar.pack(padx=16, pady=(0, 8))
-            self.update_fill = self.update_bar.create_rectangle(0, 0, 0, 10, fill="#3fae62", width=0)
-            tk.Button(win, text="Скрыть", command=win.withdraw, bg="#2a3136", fg="#f3efe8",
-                      relief="flat", padx=10).pack(pady=(0, 10))
-            win.update_idletasks()
-            x = win.winfo_screenwidth() - win.winfo_width() - 24
-            y = win.winfo_screenheight() - win.winfo_height() - 72
-            win.geometry(f"+{x}+{y}")
-            self.update_win = win
-        else:
-            self.update_win.deiconify()
-            self.update_lbl.config(text=text)
-        width = 0 if pct is None else int(320 * max(0, min(100, pct)) / 100)
-        self.update_bar.coords(self.update_fill, 0, 0, width, 10)
+        if self.update_win is None or not self.update_win.alive():
+            import updater
+            self.update_win = updater.UpdateDialog(self.root, allow_hide=True)
+        self.update_win.set(text, pct)
         if "скачано" in text and self.tray:
             try:
                 self.tray.notify(text, "DayZavr — цены и карта")

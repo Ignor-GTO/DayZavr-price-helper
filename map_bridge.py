@@ -95,10 +95,33 @@ _UPDATE = {"text": "", "pct": None}
 _UPDATE_LOCK = threading.Lock()
 
 
+def _update_path() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "DayZavrPrices"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "update.json"
+
+
 def set_update(text: str, pct=None) -> None:
+    payload = {"text": text or "", "pct": pct}
     with _UPDATE_LOCK:
-        _UPDATE["text"] = text or ""
-        _UPDATE["pct"] = pct
+        _UPDATE.update(payload)
+    try:
+        _update_path().write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def read_update() -> dict:
+    # Окно карты — отдельный процесс и может держать порт само, поэтому статус
+    # скачивания читается из общего файла, а не только из памяти этого процесса.
+    try:
+        data = json.loads(_update_path().read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {"text": data.get("text") or "", "pct": data.get("pct")}
+    except (OSError, json.JSONDecodeError):
+        pass
+    with _UPDATE_LOCK:
+        return dict(_UPDATE)
 
 
 def push_cmd(cmd: str) -> None:
@@ -153,8 +176,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/update":
-            with _UPDATE_LOCK:
-                body = json.dumps(_UPDATE, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(read_update(), ensure_ascii=False).encode("utf-8")
             self._send(200, body, "application/json; charset=utf-8")
             return
 
