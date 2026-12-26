@@ -139,6 +139,35 @@ def push_cmd(cmd: str) -> None:
 _SHARE_VIEW = {}
 _SHARE_VIEW_LOCK = threading.Lock()
 
+# Подсказка поворота для окна поверх игры. Карта присылает её, пока ведёт маршрут.
+_NAV_LOCK = threading.Lock()
+_NAV = {"on": False, "dist": 0.0, "ang": 0.0, "text": "", "ts": 0.0}
+
+
+def set_nav(query: dict) -> dict:
+    on = (query.get("on") or ["0"])[0] == "1"
+    try:
+        dist = float((query.get("dist") or ["0"])[0])
+        ang = float((query.get("ang") or ["0"])[0])
+    except ValueError:
+        dist, ang = 0.0, 0.0
+    text = str((query.get("text") or [""])[0])[:48]
+    if not on or not (0.0 <= dist <= 500.0) or not (-180.0 <= ang <= 180.0):
+        on, dist, ang, text = False, 0.0, 0.0, ""
+    with _NAV_LOCK:
+        _NAV.update({"on": on, "dist": round(dist, 1), "ang": round(ang, 1), "text": text, "ts": time.time()})
+        return dict(_NAV)
+
+
+def nav_state() -> dict:
+    with _NAV_LOCK:
+        state = dict(_NAV)
+    age = round(time.time() - state["ts"], 2) if state["ts"] else None
+    state["age"] = age
+    if age is None or age > 1.6:
+        state["on"] = False
+    return state
+
 
 def share_view() -> dict:
     with _SHARE_VIEW_LOCK:
@@ -349,6 +378,14 @@ class _Handler(BaseHTTPRequestHandler):
             if path in ("/api/gps/start", "/api/gps/stop", "/api/share", "/api/share/start", "/api/share/stop"):
                 self._send(403, b'{"ok":false}', "application/json; charset=utf-8", cookie)
                 return
+        if path == "/api/nav":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if local and (query.get("set") or [""])[0] == "1":
+                body = json.dumps(set_nav(query), ensure_ascii=False).encode("utf-8")
+            else:
+                body = json.dumps(nav_state(), ensure_ascii=False).encode("utf-8")
+            self._send(200, body, "application/json; charset=utf-8")
+            return
         if path == "/api/share":
             self._send(200, json.dumps(share_info(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             return

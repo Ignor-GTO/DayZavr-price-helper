@@ -279,7 +279,8 @@
     font-family: "Segoe UI", sans-serif; pointer-events: none;
   }
   #turn-hint[hidden] { display: none; }
-  .th-arrow { width: 46px; height: 46px; display: grid; place-items: center; font-size: 34px; line-height: 1; color: #ff7a2f; }
+  .th-arrow { width: 46px; height: 46px; display: grid; place-items: center; }
+  .th-arrow svg { display: block; }
   .th-dist { font-size: 22px; font-weight: 700; line-height: 1; }
   .th-text { margin-top: 3px; font-size: 13px; color: #d8d8d8; }
   .rt-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
@@ -402,7 +403,7 @@
 <div id="app-ver" class="app-ver">Версия:</div>
 <div id="update-live" hidden></div>
 <div id="turn-hint" hidden>
-  <div class="th-arrow">→</div>
+  <div class="th-arrow"></div>
   <div>
     <div class="th-dist">100 м</div>
     <div class="th-text">Направо</div>
@@ -456,11 +457,11 @@
 </div>
 <script src="data/loot_catalog.js"></script>
 <script src="data/roads_chernarus.js"></script>
-<script src="app/router.js?v=2"></script>
+<script src="app/router.js?v=3"></script>
 <script src="app/update_live.js?v=1"></script>
 <script src="app/version.js?v=3"></script>
 <script src="app/marks_sync.js?v=3"></script>
 <script src="app/peers.js?v=3"></script>
-<script type="module" src="app/3d.js?v=23"></script>
+<script type="module" src="app/3d.js?v=24"></script>
 </body>
 </html>

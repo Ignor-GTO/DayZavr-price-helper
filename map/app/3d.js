@@ -2627,16 +2627,25 @@ const GPS_URL_3D = '/pos';
 const REMOTE_3D = !['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
 const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, arrived: false, course: null, target: null, disp: null };
 
+function publishNav3D(turn) {
+  if (REMOTE_3D) return;
+  const q = turn
+    ? `set=1&on=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || '')}`
+    : 'set=1&on=0';
+  fetch('/api/nav?' + q, { cache: 'no-store' }).catch(() => {});
+}
+
 function updateTurnHint3D() {
   const box = $('turn-hint');
   if (!box) return;
   const R = window.DZ_ROUTER;
   const pos = gps3D.disp || gps3D.pos;
-  if (!R || !route3DRes || !pos || !gps3D.on) { box.hidden = true; return; }
-  const turn = R.nextTurn(route3DRes.pts, pos[0], pos[1]);
-  if (!turn || turn.off > 45 || turn.dist > 100) { box.hidden = true; return; }
+  const turn = R && route3DRes && pos && gps3D.on ? R.nextTurn(route3DRes.pts, pos[0], pos[1]) : null;
+  const show = !!(turn && turn.off <= 45 && turn.dist <= 100);
+  publishNav3D(show ? turn : null);
+  if (!show) { box.hidden = true; return; }
   box.hidden = false;
-  box.querySelector('.th-arrow').textContent = turn.dir;
+  box.querySelector('.th-arrow').innerHTML = R.turnArrowSvg(turn.ang);
   box.querySelector('.th-dist').textContent = `${Math.round(turn.dist)} м`;
   box.querySelector('.th-text').textContent = turn.text;
 }

@@ -469,12 +469,16 @@
     while (b < pts.length - 1 && Math.hypot(pts[b].x - pts[i].x, pts[b].z - pts[i].z) < 25) b++;
     let ang = angDelta(headingOf(pts[a], pts[i]), headingOf(pts[i], pts[b]));
     if (Math.abs(ang) < TURN_DEG) return null;
-    const sharp = Math.abs(ang) > 115;
     const right = ang > 0;
+    const mag = Math.abs(ang);
+    const text = mag >= 155 ? 'Развернитесь'
+      : mag > 115 ? (right ? 'Резко направо' : 'Резко налево')
+      : mag >= 70 ? (right ? 'Направо' : 'Налево')
+      : (right ? 'Плавно направо' : 'Плавно налево');
     return {
       x: pts[i].x, z: pts[i].z, ang,
-      dir: right ? (sharp ? '↱' : '→') : (sharp ? '↰' : '←'),
-      text: right ? (sharp ? 'Резко направо' : 'Направо') : (sharp ? 'Резко налево' : 'Налево'),
+      dir: right ? '→' : '←',
+      text,
     };
   }
   function nextTurn(pts, x, z) {
@@ -524,8 +528,30 @@
     return course;
   }
 
+  function turnArrowSvg(ang) {
+    const a = Number.isFinite(ang) ? ang : 0;
+    const mag = Math.abs(a);
+    const kind = mag >= 155 ? 'uturn' : mag > 115 ? 'sharp' : mag >= 70 ? 'turn' : mag >= 25 ? 'slight' : 'straight';
+    const paths = {
+      straight: 'M23 40 V14',
+      slight: 'M17 40 V27 C17 16 24 13 32 11',
+      turn: 'M16 40 V19 H33',
+      sharp: 'M16 40 V25 L33 33',
+      uturn: 'M15 40 V17 C15 8 31 8 31 17 V32',
+    };
+    const heads = {
+      straight: '23,6 16,18 30,18',
+      slight: '36,8 24,10 33,20',
+      turn: '41,19 29,12 29,26',
+      sharp: '38,36 27,29 34,24',
+      uturn: '31,40 24,28 38,28',
+    };
+    const flip = a < 0 ? ' transform="translate(46 0) scale(-1 1)"' : '';
+    return `<svg viewBox="0 0 46 46" width="46" height="46" aria-hidden="true"><g${flip} fill="none" stroke="#ff7a2f" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[kind]}"/></g><g${flip}><polygon points="${heads[kind]}" fill="#ff7a2f"/></g></svg>`;
+  }
+
   window.DZ_ROUTER = {
     findRoute, fmtDist, fmtTime, loadSaved, saveRoute, CLS_COLOR,
-    locateOnRoute, nextTurn, createCourse, noteCourse, stepCourse, TURN_DEG,
+    locateOnRoute, nextTurn, createCourse, noteCourse, stepCourse, TURN_DEG, turnArrowSvg,
   };
 })();

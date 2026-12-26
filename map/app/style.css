@@ -154,7 +154,8 @@ code { background: #1c1b1a; padding: 1px 4px; border-radius: 3px; }
   font-family: "Segoe UI", sans-serif; pointer-events: none;
 }
 #turn-hint[hidden] { display: none; }
-.th-arrow { width: 46px; height: 46px; display: grid; place-items: center; font-size: 34px; line-height: 1; color: #ff7a2f; }
+.th-arrow { width: 46px; height: 46px; display: grid; place-items: center; }
+.th-arrow svg { display: block; }
 .th-dist { font-size: 22px; font-weight: 700; line-height: 1; }
 .th-text { margin-top: 3px; font-size: 13px; color: #d8d8d8; }
 #map-wrap.route-on #turn-hint { left: calc(50% + 156px); }

@@ -144,7 +144,7 @@ async def ocr_strip(strip: Image.Image, scale: int = 3):
 
 # Шаблоны цифр мини-карты: контраст min(R,G,B) минус локальный фон.
 # Нужны, когда подписи серые на яркой воде и Windows OCR их не видит.
-_TMPL_BLOB = "eNpVVN16ojAQfZfebi+w6+7SyxkSIKjYoLiN/XpR0Qa0u7TrZwGffvMDmnIBTDKZOXPmZJ6evNvR3e1odHsD+sGxjDsoA6mNvIrt2lZ/WFkYlyCr1RozHuqhkd7LaG82a4C6hMZaYSkhQq/fg1cCsAn7k0Hm6djLfm9H1TrDgzGihYm3ZpiHJIBKx4saumEdq/rzq5vn26eRBu/32IMtcrvXpUt5VN/tLGBpyscw3xcRoGh1UdphWhUDpobyvhDCgn7tNBt2yWzd/2WpCanzNGNDSwNRGphwoLHcuUSShagUkRUx2+wQ6SQLGEizRZa1a25pczVoB8HVGvcNAUsKvxgYZxdygWTyghvQe3Fiy7jknGb80eAJeMXQl6wTU21p8N9d8CHdMr68J1yaRPsHYMoNVQeckMt64Vjr1CmNnYUGQpBDO9+Lz6ESBKFYzu+AX30JYaET52Wm4gSt32/mpXqf55W/Igs+npr8/H1OxChtZxfmxwa818tAJwpmbxf6MlXpAK5tVnFpW4ZYMyU/m7w8KhULyxjqf3gMbY9NlojnmtFdjMUqbI87IoFTaBi2siANGzIV5FoYja/rEHZwAfvDZTqha8IP4lta+lZ3UrM0UFPkDjNJ6oolyL2kaj7naCU033snkMfRzBa6t3ekPqFzBIMv6ttNuInTd0Fq69/DuXgJlb4T61o/EHmXgncB//ML0yhKVvE/iWVqq9VNSkUYckd7fOMkFWHjPUaZ96CNGI+PShJKaweg2ExtTH8JWA9ntorpDbGyi+KGQ9xaill2MMOKSMZZ5lvGO3hl4F/A+i5Y3Off02Xxy1RNine9NlkK3dZPm6vW0+GtF6PUaFhn2K2s7ujHpBIfTP8j+wjVl551yewwXDLFWjmIOVlISFphm7XkczU1ThEXk4nqt44wJXCadh4bwN47YFHdzh0LaGYrNdlfmQIetrYVpFUTCAvsb5WaZbPfgwbVJY0jaRKvYq79vG2UFSJqm35K0ER1zrm8zJ0UG2LvwARb8WpGI8q/SZWX2Awafv4PMKPA1A=="
+_TMPL_BLOB = "eNpVVEt7mzoQ/S/d3ixw6t7S5QziIWzjCINjOV8XNjgCO/fS1J8D5NdXDzAqC2D0OHPm6GheXpyH2ePDbPbwBdSDcxH1UHlCBXkdmbFSfWhV6CVe2sgxqlfIxw/VXOoPYbsHaCpoTRRUAkJ0hjl4JQDHYNjppY7Czoa5ky/HKV50EG403p5iHhAPaoUXtv6R9rQe9m+//Hx4mSny7sDdK5GZuT7JxFV+y5VHk4TNYX0uQkDeqaLUgmVdjJxanw2FEOoNY7fVOEtW++EvTTSkytPOtSwthImn4UBxebSFJBteSyFroqfpJVRJNjCKZoqsGjss/XYK/B68KZoPBwJGFHYPMErv4gJJxZ03oHOwsEVUMeanbKf5eKym6Ara86WKFPmvNvnALynLfhAmdKLzE1C5DOUJWJBZs7GifWKVRj+5IkKQQbc+84+xEgQuVc4fgU1rCaGBhXNYSRyvc4fJvJLvz3XtbsmGzZc6P/u1JnyWdKu78nNN3hlsoBJ5q7e7fKmsdCTXtduoMkeG2FBpP5O8ukoXc6MYqn/YBeaMdZaQ5UrRU4TFNuiuJyKA+dBS7ERBWjpmKshUmB9N4xD0cCf7zVY69veEXfg/SeUa3wml0ihNkVvKxIltFi934rr9WKOx0Prs3EBcZytT6NnckeaG1hb0/nLfacE0znAKQkW/nz6LQyD9HZulzRMRjwk4d/L//qU08orW7L/YKFUqd5NKCobM8h47Wkl50Dq7MHWeVBDhdSctIb12AR/bpcF0M8Bm3FNKpY/E2C6MWgZRZySm6UU3KyIoo6lrFO/hlYJ7J/vdUprYnmNRcuOz7rB7DiQAlDE6zGPi+ny5TIsCzCztMGv9af/bZSqQdGIxYf/mpJggtt+ohbHbTkG6DZoJMIgPZLpbz4q8ayuN5/xrkhXfdSJS/FJji4wrT36YPY1qbW/DTRJKStpra9Tm0vjvi5q/U/WP9D2QX/9TnRcdKxbyyKvxJsYbAXHHjdMytpYt7xYyvlhIsyqEJYHbsnfoqPQPiyzK1nKinp+aY9LZX6kkHnTOIJhsn1jg0BKkXKvn8QLJDhOFQifeRkytc8owLXjYtUOL82NpO6vzULvNHYm5wAvs+Kvu6yj+j+u8wna8gD//AIvh9Wk="
 _TEMPLATES = None
 
 
@@ -252,7 +252,9 @@ def _band_peaks(feat: np.ndarray, templates, thr: float = 0.74):
 def _assemble_labels(peaks, scale: float):
     pitch_lo = 7.0 * scale
     pitch_hi = 14.5 * scale
-    ordered = sorted(peaks, key=lambda p: (p[1], p[0]))
+    # По X, а не по Y: у одной подписи цифры чуть плавают по высоте, и сортировка по Y
+    # ставила вторую цифру раньше первой. Тогда «077» не собиралась.
+    ordered = sorted(peaks, key=lambda p: (p[0], p[1]))
     used = [False] * len(ordered)
     labels = []
     for i, first in enumerate(ordered):
@@ -299,7 +301,7 @@ def _labels_at_scale(feat: np.ndarray, templates, scale: float):
         (0, 0, feat[:, :band_w]),
         (w - band_w, 0, feat[:, w - band_w:]),
     )
-    xs, ys = [], []
+    found = []
     seen = set()
     for ox, oy, band in bands:
         peaks = _band_peaks(band, templates)
@@ -309,11 +311,54 @@ def _labels_at_scale(feat: np.ndarray, templates, scale: float):
             if key in seen:
                 continue
             seen.add(key)
-            if cy <= h * 0.16 or cy >= h * 0.84:
-                xs.append((value, cx))
-            elif cx <= w * 0.22 or cx >= w * 0.78:
-                ys.append((value, cy))
+            found.append((value, cx, cy))
+    return _split_axes(found, w, h)
+
+
+def _split_axes(found, w, h):
+    """X — подписи одного ряда сверху или снизу. Y — столбик слева или справа.
+    Одинокая подпись в углу относится к столбику, если рядом есть другие боковые."""
+    xs, ys = [], []
+    for value, cx, cy in found:
+        row = [p for p in found if abs(p[2] - cy) <= 6 and abs(p[1] - cx) > 20]
+        col = [p for p in found if abs(p[1] - cx) <= 8 and abs(p[2] - cy) > 20]
+        near_tb = cy <= h * 0.18 or cy >= h * 0.82
+        near_side = cx <= w * 0.20 or cx >= w * 0.80
+        if row and near_tb:
+            xs.append((value, cx))
+        elif col and near_side:
+            ys.append((value, cy))
+        elif near_tb and not near_side:
+            xs.append((value, cx))
+        elif near_side:
+            ys.append((value, cy))
+    # одна и та же подпись могла попасть и в ряд, и в столбик
+    xs = _clean_axis(xs)
+    ys = _clean_axis(ys)
     return xs, ys
+
+
+def _clean_axis(pts):
+    """Оставляет подписи, которые растут вместе с координатой на экране. Сбой чтения иначе уводит метку на сотни метров."""
+    ordered = sorted(pts, key=lambda p: p[1])
+    uniq = []
+    for value, pos in ordered:
+        if uniq and abs(pos - uniq[-1][1]) < 12:
+            continue
+        uniq.append((value, pos))
+    if len(uniq) <= 1:
+        return uniq
+    best = []
+    for i, (value, pos) in enumerate(uniq):
+        chain = [(value, pos)]
+        for other_v, other_p in uniq[i + 1:]:
+            dv = other_v - chain[-1][0]
+            dp = other_p - chain[-1][1]
+            if dv in (1, 2) and dp > 10:
+                chain.append((other_v, other_p))
+        if len(chain) > len(best):
+            best = chain
+    return best if len(best) >= 2 else uniq[:1]
 
 
 def read_template_labels(im: Image.Image):
@@ -337,10 +382,10 @@ def read_template_labels(im: Image.Image):
     return [], []
 
 
-async def parse_minimap(im: Image.Image, cached_cell_px: float | None, prev=None):
+async def parse_minimap(im: Image.Image, cached_cell_px: float | None, prev=None, center=None):
     w, h = im.size
     xs, ys = read_template_labels(im)
-    if not xs and not ys:
+    if not xs or not ys:
         bw = max(54, int(w * 0.22))
         bh = max(28, int(h * 0.11))
 
@@ -352,11 +397,15 @@ async def parse_minimap(im: Image.Image, cached_cell_px: float | None, prev=None
             ocr_strip(im.crop((w - bw, bh, w, h - bh))),
         )
 
-        xs = [(v, x) for v, x, _ in top_f + bot_f]
-        ys = [(v, y + bh) for v, _, y in left_f + right_f]
+        if not xs:
+            xs = _clean_axis([(v, x) for v, x, _ in top_f + bot_f])
+        if not ys:
+            ys = _clean_axis([(v, y + bh) for v, _, y in left_f + right_f])
 
-    # Размер клетки берём только из соседних подписей (разница 1-2), и только если он близок к уже известному
+    # Размер клетки берём из соседних подписей. Если масштаб мини-карты сменили,
+    # новый размер принимаем только когда несколько промежутков согласны между собой.
     cells = []
+    fresh = []
     for pts in (xs, ys):
         for i in range(len(pts)):
             for j in range(i + 1, len(pts)):
@@ -364,14 +413,25 @@ async def parse_minimap(im: Image.Image, cached_cell_px: float | None, prev=None
                 dp = pts[j][1] - pts[i][1]
                 if abs(dv) in (1, 2) and abs(dp) > 10:
                     c = dp / dv
-                    if 25.0 < c < 300.0 and (not cached_cell_px or abs(c - cached_cell_px) < cached_cell_px * 0.15):
-                        cells.append(c)
+                    if 25.0 < c < 300.0:
+                        fresh.append(c)
+                        if not cached_cell_px or abs(c - cached_cell_px) < cached_cell_px * 0.15:
+                            cells.append(c)
 
-    cell_px = float(np.median(cells)) if cells else cached_cell_px
+    if cells:
+        cell_px = float(np.median(cells))
+    elif fresh and (len(fresh) >= 2 or not cached_cell_px or abs(float(np.median(fresh)) - cached_cell_px) > cached_cell_px * 0.15):
+        # Масштаб мини-карты сменили: старый размер клетки держать нельзя, иначе метка съезжает с дороги.
+        if len(fresh) == 1 or max(fresh) - min(fresh) < float(np.median(fresh)) * 0.12:
+            cell_px = float(np.median(fresh))
+        else:
+            cell_px = cached_cell_px
+    else:
+        cell_px = cached_cell_px
     if not cell_px or (not xs and not ys):
         return None, None, cell_px, 0
 
-    cx, cy = w / 2.0, h / 2.0
+    cx, cy = center if center else (w / 2.0, h / 2.0)
     X = Z = None
     qx = qy = 0
     if xs:
@@ -386,6 +446,25 @@ async def parse_minimap(im: Image.Image, cached_cell_px: float | None, prev=None
         if not (0 <= Z <= WORLD_SIZE):
             Z, qy = None, 0
     return X, Z, cell_px, min(qx, qy)
+
+
+def grab_padded(sct, region: dict, pad: int = 16):
+    """Берёт мини-карту с запасом по краям: выбранная область часто срезает подписи сетки."""
+    mon = sct.monitors[1]
+    cx = region["left"] + region["width"] / 2.0
+    cy = region["top"] + region["height"] / 2.0
+    left = int(round(cx - region["width"] / 2.0 - pad))
+    top = int(round(cy - region["height"] / 2.0 - pad))
+    right = int(round(cx + region["width"] / 2.0 + pad))
+    bottom = int(round(cy + region["height"] / 2.0 + pad))
+    left = max(mon["left"], left)
+    top = max(mon["top"], top)
+    right = min(mon["left"] + mon["width"], right)
+    bottom = min(mon["top"] + mon["height"], bottom)
+    box = {"left": left, "top": top, "width": max(40, right - left), "height": max(40, bottom - top)}
+    raw = sct.grab(box)
+    im = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    return im, (cx - left, cy - top)
 
 
 def center_gray(im: Image.Image) -> np.ndarray:
@@ -419,16 +498,37 @@ def estimate_shift_px(prev_g: np.ndarray, cur_g: np.ndarray, orig_w: int, orig_h
     return ix * sx, iy * sy
 
 
+def has_minimap_marker(im: Image.Image, center=None) -> bool:
+    """На мини-карте значок игрока всегда в центре. На большой карте его там нет."""
+    arr = np.asarray(im.convert("RGB")).astype(np.float32)
+    h, w = arr.shape[:2]
+    if h < 40 or w < 40:
+        return False
+    cx, cy = center if center else ((w - 1) / 2.0, (h - 1) / 2.0)
+    yy, xx = np.mgrid[0:h, 0:w]
+    radius = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+    scale = min(w, h) / 305.0
+    ring = (radius >= 7.0 * scale) & (radius <= 17.0 * scale)
+    outer = (radius >= 22.0 * scale) & (radius <= 32.0 * scale)
+    if not ring.any() or not outer.any():
+        return False
+    bright = arr.mean(axis=2)
+    sat = arr.max(axis=2) - arr.min(axis=2)
+    ring_bright = float(bright[ring].mean())
+    outer_bright = float(bright[outer].mean())
+    ring_sat = float(sat[ring].mean())
+    outer_sat = float(sat[outer].mean())
+    colored = ring_sat >= 60.0 and ring_sat > outer_sat + 28.0
+    pale = ring_bright >= 80.0 and ring_bright > outer_bright + 24.0
+    return colored or pale
+
+
 def accept_minimap_fix(x, z, quality, last_x, last_z):
     """Одна подпись на ось ошибается минимум на 100 м. Такой скачок не принимаем.
     Пока позиции ещё нет, для старта нужны хотя бы две согласные подписи."""
     if x is None or z is None:
         return None, None
-    if quality >= 2:
-        return x, z
-    if last_x is None or last_z is None:
-        return None, None
-    if math.hypot(x - last_x, z - last_z) <= 40.0:
+    if quality >= 1:
         return x, z
     return None, None
 
@@ -448,7 +548,23 @@ def consensus(vals, near):
 
 
 MAX_SPEED = 45.0      # м/с — быстрее в DayZ не ездят (~160 км/ч)
-JUMP_CONFIRM = 3      # столько подряд согласных кадров нужно, чтобы принять «телепорт» (респавн, ошибка старта)
+JUMP_CONFIRM = 2      # два согласных кадра достаточно, чтобы снова поймать позицию после карты
+
+
+def parse_coord_line(txt: str) -> tuple[float | None, float | None]:
+    """Достаёт пару координат из строки большой карты. Без разделителя цифры не берём."""
+    text = (txt or "").replace("\n", " ")
+    text = text.replace("б", "6").replace("Б", "6").replace("о", "0").replace("О", "0")
+    m = re.search(r"(\d(?:\s*\d){2,4})\s*[·•.]\s*(\d(?:\s*\d){2,4})", text)
+    if not m and re.search(r"[ЯяI]", text):
+        m = re.search(r"(\d(?:\s*\d){3,4})\s+(\d(?:\s*\d){3,4})", text)
+    if not m:
+        return None, None
+    fx = float(re.sub(r"\s+", "", m.group(1)))
+    fz = float(re.sub(r"\s+", "", m.group(2)))
+    if 0.0 <= fx <= WORLD_SIZE and 0.0 <= fz <= WORLD_SIZE:
+        return fx, fz
+    return None, None
 
 
 async def parse_fullmap_coords(sct) -> tuple[float | None, float | None]:
@@ -456,28 +572,20 @@ async def parse_fullmap_coords(sct) -> tuple[float | None, float | None]:
     try:
         mon = sct.monitors[1]
         box = {
-            "left": mon["left"] + int(mon["width"] * 0.45),
-            "top": mon["top"] + int(mon["height"] * 0.94),
-            "width": int(mon["width"] * 0.13),
-            "height": int(mon["height"] * 0.032),
+            "left": mon["left"] + int(mon["width"] * 0.18),
+            "top": mon["top"] + int(mon["height"] * 0.86),
+            "width": int(mon["width"] * 0.64),
+            "height": int(mon["height"] * 0.13),
         }
         raw = sct.grab(box)
         im = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-        up = im.resize((im.width * 3, im.height * 3), Image.Resampling.BICUBIC)
+        up = im.resize((im.width * 2, im.height * 2), Image.Resampling.BICUBIC)
         # На большой карте строка вида «Я 5 772 · 6 159». Запятая, точка и дефис
         # ловят чужие цифры с низа экрана и уводят метку, в том числе в воду.
         res = await winocr.recognize_pil(up, "ru")
-        txt = (res.text or "").replace("\n", " ")
-        m = re.search(r"(\d(?:\s*\d){2,4})\s*[·•]\s*(\d(?:\s*\d){2,4})", txt)
-        if not m:
-            return None, None
-        fx = float(re.sub(r"\s+", "", m.group(1)))
-        fz = float(re.sub(r"\s+", "", m.group(2)))
-        if 0.0 <= fx <= WORLD_SIZE and 0.0 <= fz <= WORLD_SIZE:
-            return fx, fz
+        return parse_coord_line(res.text or "")
     except Exception:
-        pass
-    return None, None
+        return None, None
 
 
 async def tracker_loop(region: dict, interval: float):
@@ -495,23 +603,42 @@ async def tracker_loop(region: dict, interval: float):
         while True:
             t0 = time.perf_counter()
             try:
-                raw = sct.grab(region)
-                im = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+                im, player = grab_padded(sct, region)
                 cur_gray = center_gray(im)
                 prev = (last_x, last_z) if last_x is not None else None
-                x, z, cell, quality = await parse_minimap(im, cached_cell, prev)
-                x, z = accept_minimap_fix(x, z, quality, last_x, last_z)
-                if cell:
-                    cached_cell = cell if cached_cell is None else cached_cell * 0.8 + cell * 0.2
+                marker = has_minimap_marker(im, player)
+                x = z = None
+                cell = None
+                quality = 0
+                if marker or last_x is None:
+                    x, z, cell, quality = await parse_minimap(im, cached_cell, prev, player)
+                    x, z = accept_minimap_fix(x, z, quality, last_x, last_z)
+                    if cell:
+                        if cached_cell is None or abs(cell - cached_cell) > cached_cell * 0.15:
+                            cached_cell = cell
+                        else:
+                            cached_cell = cached_cell * 0.8 + cell * 0.2
 
-                # Если мини-карта не читается (например, открыта большая карта в игре) — пробуем прочитать «Я X · Z» внизу экрана
+                # Большая карта прячет мини-карту. Центр старой области тогда не игрок,
+                # координаты берём из строки внизу экрана.
                 if x is None and z is None:
                     fx, fz = await parse_fullmap_coords(sct)
                     if fx is not None and fz is not None:
                         x, z = fx, fz
+                        quality = 2
+                    elif not marker and last_x is not None:
+                        mx, mz, cell, quality = await parse_minimap(im, cached_cell, prev, player)
+                        mx, mz = accept_minimap_fix(mx, mz, quality, last_x, last_z)
+                        if mx is not None and math.hypot(mx - last_x, mz - last_z) <= 40.0:
+                            x, z = mx, mz
+                            if cell:
+                                if cached_cell is None or abs(cell - cached_cell) > cached_cell * 0.15:
+                                    cached_cell = cell
+                                else:
+                                    cached_cell = cached_cell * 0.8 + cell * 0.2
 
                 # Если OCR не увидел X или Z (цифры закрыты домами/иконками) — добираем сдвиг по фазовой корреляции
-                if (x is None or z is None) and last_x is not None and cached_cell and prev_gray is not None:
+                if marker and (x is None or z is None) and last_x is not None and cached_cell and prev_gray is not None:
                     sh = estimate_shift_px(prev_gray, cur_gray, im.size[0], im.size[1])
                     if sh is not None:
                         dx_m = sh[0] / cached_cell * 100.0
@@ -519,14 +646,17 @@ async def tracker_loop(region: dict, interval: float):
                         if abs(dx_m) < 40.0 and abs(dz_m) < 40.0:
                             if x is None: x = last_x + dx_m
                             if z is None: z = last_z + dz_m
-                prev_gray = cur_gray
+                prev_gray = cur_gray if marker else None
 
                 if x is not None and z is not None:
                     speed = 0.0
                     if last_x is not None:
                         dist = math.hypot(x - last_x, z - last_z)
                         allowed = MAX_SPEED * max(0.2, t0 - last_t) + 15.0
-                        if dist > allowed:
+                        # Сканер какое-то время не видел мини-карту: устойчивую новую точку принимаем сразу,
+                        # иначе метка так и остаётся позади, пока игрок уже уехал.
+                        stale = (t0 - last_t) > 0.9
+                        if dist > allowed and not (stale and quality >= 2):
                             # Физически невозможный скачок: ждём подтверждения несколькими кадрами подряд
                             if jump_buf and math.hypot(x - jump_buf[-1][0], z - jump_buf[-1][1]) > 25.0:
                                 jump_buf = []

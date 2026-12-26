@@ -12,6 +12,7 @@ F10 — включить / выключить автоанализ при нав
 import asyncio
 import ctypes
 import json
+import math
 import os
 import queue
 import re
@@ -84,6 +85,8 @@ DEFAULTS = {"auto": True, "only_dayz": True, "hover_ms": 300, "popup_s": 5, "pan
             # место панели: левый верхний угол в окне игры, 0 — прижата к краю. side 1 — прижата
             # к правому (нижнему) краю: там держатся и меню, и маленькая панель
             "pos": [0, 0], "side": [0, 0],
+            # место стрелки маршрута в окне игры. None — сверху по центру
+            "nav_pos": None,
             # вид: прозрачность в процентах и свои цвета (роль: "#rrggbb")
             "clear": {"panel": 45, "menu": 20, "popup": 5}, "colors": {},
             "edge": 55}  # зазор между прижатой панелью и краем, в точках экрана
@@ -169,6 +172,30 @@ def game_rect():
     user32.GetClientRect(h, r)
     user32.ClientToScreen(h, ctypes.byref(o))
     return (o.x, o.y, r[2], r[3]) if r[2] and r[3] else None
+
+
+def dayz_rect():
+    """Окно игры, даже если сверху открыта карта. Стрелке маршрута нужен сам DayZ, а не фокус."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def _each(h, _lp):
+        if not user32.IsWindowVisible(h) or user32.IsIconic(h):
+            return True
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(h, buf, 64)
+        if buf.value.lower() != "dayz":
+            return True
+        r, o = (ctypes.c_long * 4)(), POINT(0, 0)
+        user32.GetClientRect(h, r)
+        user32.ClientToScreen(h, ctypes.byref(o))
+        if r[2] and r[3]:
+            found.append((o.x, o.y, r[2], r[3]))
+            return False
+        return True
+
+    user32.EnumWindows(_each, 0)
+    return found[0] if found else None
 
 
 user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
@@ -973,6 +1000,9 @@ class App:
             v = self.cfg[key]
             ok = isinstance(v, list) and len(v) == 2 and all(isinstance(n, (int, float)) for n in v)
             self.cfg[key] = list(v if ok else DEFAULTS[key])
+        nav = self.cfg.get("nav_pos")
+        nav_ok = isinstance(nav, list) and len(nav) == 2 and all(isinstance(n, (int, float)) for n in nav)
+        self.cfg["nav_pos"] = [int(nav[0]), int(nav[1])] if nav_ok else None
         for key, steps in HOLD.items():
             if self.cfg[key] not in steps:
                 self.cfg[key] = DEFAULTS[key]
@@ -999,6 +1029,7 @@ class App:
         self.interactive, self.tab, self.alarm = False, "main", False
         self.root = tk.Tk()
         self.build_panel()
+        self.build_nav()
         self.build_popup()
         self.game = None          # окно игры, пока оно активно
         self.game_hwnd = None
@@ -1007,6 +1038,11 @@ class App:
         self.dialog = False
         self.drag = None
         self.swallow = self.movable = False
+        self.nav_drag = None
+        self.nav_movable = False
+        self.nav_on = False
+        self.nav_drawn = None
+        self.nav_area = None
         self.tray = None
         self.update_busy = False
         self.update_lock = threading.Lock()
@@ -1028,6 +1064,7 @@ class App:
         self.root.after(40, self.watch_hover)
         self.root.after(60, self.watch_game)
         self.root.after(80, self.watch_shift)
+        self.root.after(100, self.watch_nav)
 
     # ---------- панель-оверлей ----------
     # Два окна друг над другом: полупрозрачная подложка и поверх неё текст
@@ -1206,6 +1243,156 @@ class App:
         self.hold_last()
         for w in (self.back, self.panel):
             self.make_draggable(w)
+
+    def build_nav(self):
+        """Стрелка маршрута поверх игры. Фон прозрачный, сама табличка чёрная."""
+        self.nav = tk.Toplevel(self.root, bg=CLEAR)
+        self.nav.withdraw()
+        self.nav.overrideredirect(True)
+        self.nav.attributes("-topmost", True)
+        self.nav.attributes("-transparentcolor", CLEAR)
+        plate = tk.Frame(self.nav, bg="#0b0b0b", highlightbackground="#2a2a2a", highlightthickness=1)
+        plate.pack()
+        self.nav_arrow = tk.Canvas(plate, width=52, height=52, bg="#0b0b0b", highlightthickness=0)
+        self.nav_arrow.pack(side="left", padx=(8, 4), pady=6)
+        text = tk.Frame(plate, bg="#0b0b0b")
+        text.pack(side="left", padx=(0, 12), pady=6)
+        self.nav_dist = tk.Label(text, text="", bg="#0b0b0b", fg="#f2f2f2",
+                                 font=("Segoe UI", 16, "bold"), anchor="w")
+        self.nav_dist.pack(anchor="w")
+        self.nav_text = tk.Label(text, text="", bg="#0b0b0b", fg="#d8d8d8",
+                                 font=("Segoe UI", 10), anchor="w")
+        self.nav_text.pack(anchor="w")
+        for w in (self.nav, plate, self.nav_arrow, text, self.nav_dist, self.nav_text):
+            w.bind("<Button-1>", self.nav_drag_start)
+            w.bind("<B1-Motion>", self.nav_drag_move)
+            w.bind("<ButtonRelease-1>", self.nav_drag_end)
+
+    def draw_nav_arrow(self, ang):
+        """Стрелка манёвра, как в навигаторе: прямая, плавная, поворот, резкая или разворот."""
+        c = self.nav_arrow
+        c.delete("all")
+        mag = abs(ang)
+        kind = "uturn" if mag >= 155 else "sharp" if mag > 115 else "turn" if mag >= 70 else "slight" if mag >= 25 else "straight"
+        mirror = ang < 0
+
+        def xy(x, y):
+            return (52 - x if mirror else x, y)
+
+        def line(points):
+            flat = []
+            for x, y in points:
+                flat.extend(xy(x, y))
+            c.create_line(*flat, fill="#ff7a2f", width=6, capstyle="round", joinstyle="round", smooth=kind in ("slight", "uturn"))
+
+        def head(points):
+            flat = []
+            for x, y in points:
+                flat.extend(xy(x, y))
+            c.create_polygon(*flat, fill="#ff7a2f", outline="#ff7a2f")
+
+        if kind == "straight":
+            line(((26, 44), (26, 18)))
+            head(((26, 8), (18, 20), (34, 20)))
+        elif kind == "slight":
+            line(((19, 44), (19, 30), (22, 20), (34, 14)))
+            head(((40, 10), (28, 12), (36, 22)))
+        elif kind == "turn":
+            line(((18, 44), (18, 22), (36, 22)))
+            head(((46, 22), (34, 14), (34, 30)))
+        elif kind == "sharp":
+            line(((18, 44), (18, 28), (36, 36)))
+            head(((42, 40), (30, 32), (38, 26)))
+        else:
+            line(((16, 44), (16, 18), (20, 10), (32, 10), (36, 18), (36, 34)))
+            head(((36, 44), (28, 32), (44, 32)))
+
+    def place_nav(self):
+        if not self.nav_area:
+            return
+        self.nav.update_idletasks()
+        w, h = self.nav.winfo_reqwidth(), self.nav.winfo_reqheight()
+        gx, gy, gw, gh = self.nav_area
+        pos = self.cfg.get("nav_pos")
+        if isinstance(pos, list):
+            x, y = int(pos[0]), int(pos[1])
+        else:
+            x, y = (gw - w) // 2, 16
+        x = max(0, min(x, max(0, gw - w)))
+        y = max(0, min(y, max(0, gh - h)))
+        self.nav.geometry(f"{w}x{h}+{gx + x}+{gy + y}")
+
+    def show_nav(self):
+        self.place_nav()
+        if not self.nav.winfo_viewable():
+            self.nav.deiconify()
+            self.nav.lift()
+        make_overlay(self.nav, not self.nav_movable, True)
+
+    def hide_nav(self):
+        if self.nav.winfo_viewable():
+            self.nav.withdraw()
+        self.nav_movable = False
+
+    def nav_drag_start(self, e):
+        if not self.nav_movable or not self.left_shift(e):
+            return None
+        x, y = cursor_pos()
+        self.nav_drag = (x - self.nav.winfo_x(), y - self.nav.winfo_y())
+        self.nav_drag_tick()
+        return "break"
+
+    def nav_drag_tick(self):
+        if not self.nav_drag or not self.nav_area:
+            return
+        x, y = cursor_pos()
+        gx, gy, gw, gh = self.nav_area
+        w, h = self.nav.winfo_width(), self.nav.winfo_height()
+        nx = max(0, min(x - self.nav_drag[0] - gx, max(0, gw - w)))
+        ny = max(0, min(y - self.nav_drag[1] - gy, max(0, gh - h)))
+        self.cfg["nav_pos"] = [int(nx), int(ny)]
+        self.place_nav()
+        if (user32.GetAsyncKeyState(1) | user32.GetAsyncKeyState(2)) & 0x8000:
+            self.root.after(10, self.nav_drag_tick)
+        else:
+            self.nav_drag_stop()
+
+    def nav_drag_stop(self):
+        if self.nav_drag:
+            self.nav_drag = None
+            self.save()
+
+    def nav_drag_move(self, e):
+        return "break" if self.nav_drag else None
+
+    def nav_drag_end(self, e):
+        if not self.nav_drag:
+            return None
+        self.nav_drag_stop()
+        return "break"
+
+    def watch_nav(self):
+        try:
+            state = map_bridge.nav_state() if map_bridge else {"on": False}
+            self.nav_area = dayz_rect()
+            show = bool(state.get("on") and self.nav_area)
+            if show:
+                drawn = (round(float(state.get("ang") or 0), 1), int(round(float(state.get("dist") or 0))), state.get("text") or "")
+                if drawn != self.nav_drawn:
+                    self.draw_nav_arrow(drawn[0])
+                    self.nav_dist.config(text=f"{drawn[1]} м")
+                    self.nav_text.config(text=drawn[2])
+                    self.nav_drawn = drawn
+                self.nav_on = True
+                if not self.nav_drag:
+                    self.show_nav()
+            elif self.nav_on or self.nav.winfo_viewable():
+                self.nav_on = False
+                self.nav_drawn = None
+                self.hide_nav()
+        except Exception as e:
+            log(f"nav: {e}")
+        self.root.after(100, self.watch_nav)
 
     def button(self, parent, text, cmd, fg=None, anchor="center"):
         """Кнопка в стиле оверлея."""
@@ -1706,6 +1893,15 @@ class App:
                 self.movable = on
                 if w.winfo_viewable():
                     self.panel_mode()
+            nav = self.nav
+            nav_on = bool(nav.winfo_viewable()
+                          and (self.nav_drag or (self.left_shift() and not world_view()
+                               and 0 <= x - nav.winfo_rootx() < nav.winfo_width()
+                               and 0 <= y - nav.winfo_rooty() < nav.winfo_height())))
+            if nav_on != self.nav_movable:
+                self.nav_movable = nav_on
+                if nav.winfo_viewable():
+                    make_overlay(nav, not self.nav_movable, True)
         except Exception as e:
             log(f"shift: {e}")
         self.root.after(40, self.watch_shift)
@@ -1877,10 +2073,13 @@ class App:
                 self.show_panel()
             elif self.panel.winfo_viewable():
                 self.hide_panel()
-            w = self.panel
-            OWN_RECTS[:] = [(w.winfo_rootx(), w.winfo_rooty(),
-                             w.winfo_rootx() + w.winfo_width(),
-                             w.winfo_rooty() + w.winfo_height())] if w.winfo_viewable() else []
+            rects = []
+            for w in (self.panel, self.nav):
+                if w.winfo_viewable():
+                    rects.append((w.winfo_rootx(), w.winfo_rooty(),
+                                  w.winfo_rootx() + w.winfo_width(),
+                                  w.winfo_rooty() + w.winfo_height()))
+            OWN_RECTS[:] = rects
         except Exception as e:
             log(f"overlay: {e}")
         self.root.after(150, self.watch_game)

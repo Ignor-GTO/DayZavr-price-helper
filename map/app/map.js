@@ -1619,17 +1619,26 @@
   const REMOTE = !["127.0.0.1", "localhost", "::1"].includes(location.hostname);
   const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, marker: null, pos: null, errShown: false, routeAt: null, arrived: false, course: null };
 
+  function publishNav(turn) {
+    if (REMOTE) return;
+    const q = turn
+      ? `set=1&on=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || "")}`
+      : "set=1&on=0";
+    fetch("/api/nav?" + q, { cache: "no-store" }).catch(() => {});
+  }
+
   function updateTurnHint() {
     const box = $("#turn-hint");
     if (!box) return;
     const R = window.DZ_ROUTER;
     const pos = gps.disp || gps.pos;
     const mapHidden = $("#app") && $("#app").style.display === "none";
-    if (mapHidden || !R || !routeRes || !pos || !gps.on) { box.hidden = true; return; }
-    const turn = R.nextTurn(routeRes.pts, pos[0], pos[1]);
-    if (!turn || turn.off > 45 || turn.dist > 100) { box.hidden = true; return; }
+    const turn = R && routeRes && pos && gps.on ? R.nextTurn(routeRes.pts, pos[0], pos[1]) : null;
+    const show = !!(turn && turn.off <= 45 && turn.dist <= 100);
+    publishNav(show ? turn : null);
+    if (mapHidden || !show) { box.hidden = true; return; }
     box.hidden = false;
-    box.querySelector(".th-arrow").textContent = turn.dir;
+    box.querySelector(".th-arrow").innerHTML = R.turnArrowSvg(turn.ang);
     box.querySelector(".th-dist").textContent = `${Math.round(turn.dist)} м`;
     box.querySelector(".th-text").textContent = turn.text;
   }
