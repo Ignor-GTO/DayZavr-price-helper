@@ -2145,9 +2145,8 @@ function rebuildRoute3D() {
     route3DGroup.add(line);
   }
   scene.add(route3DGroup);
-  $('rt-summary').innerHTML =
-    `<b>${R.fmtDist(res.dist)}</b> · 🚗 ${R.fmtTime(res.eta.car)}` +
-    `<small>🏃 бег ${R.fmtTime(res.eta.run)} · 🚶 шаг ${R.fmtTime(res.eta.walk)}</small>`;
+  $('rt-summary').hidden = true;
+  $('rt-summary').innerHTML = '';
   const firstMv = res.maneuvers[0];
   if (firstMv) {
     $('rt-next').textContent = `${firstMv.dir} ${firstMv.text} (${R.fmtDist(firstMv.dist)})`;
@@ -2209,9 +2208,8 @@ function updateRouteProgress3D() {
   scene.add(route3DGroup);
   const left = Math.max(0, route3DRes.dist - along);
   if (along > 0) {
-    $('rt-summary').innerHTML =
-      `<b>${R.fmtDist(left)}</b> · 🚗 ${R.fmtTime(left / Math.max(1, route3DRes.dist) * route3DRes.eta.car)}` +
-      `<small>🏃 бег ${R.fmtTime(left / 5.5)} · 🚶 шаг ${R.fmtTime(left / 2.3)}</small>`;
+    $('rt-summary').hidden = true;
+    $('rt-summary').innerHTML = '';
   }
   updateTurnHint3D();
 }
@@ -2627,33 +2625,59 @@ const GPS_URL_3D = '/pos';
 const REMOTE_3D = !['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
 const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, arrived: false, course: null, target: null, disp: null };
 
-function publishNav3D(turn) {
+function routeTrip3D() {
+  const R = window.DZ_ROUTER;
+  if (!R || !route3DRes || !(route3DRes.dist >= 0)) return null;
+  const pos = gps3D.disp || gps3D.pos;
+  const loc = pos ? R.locateOnRoute(route3DRes.pts, pos[0], pos[1]) : null;
+  const along = loc && loc.off < 45 ? loc.along : 0;
+  const left = Math.max(0, route3DRes.dist - along);
+  const scale = left / Math.max(1, route3DRes.dist);
+  return {
+    left,
+    pct: Math.max(0, Math.min(100, (along / Math.max(1, route3DRes.dist)) * 100)),
+    car: scale * (route3DRes.eta?.car || 0),
+    run: left / 5.5,
+    walk: left / 2.3,
+    mode: route3D.mode === 'foot' ? 'foot' : 'car',
+  };
+}
+
+function publishNav3D(turn, trip) {
   if (REMOTE_3D) return;
-  const q = turn
-    ? `set=1&on=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || '')}`
-    : 'set=1&on=0';
+  if (!trip) {
+    fetch('/api/nav?set=1&on=0', { cache: 'no-store' }).catch(() => {});
+    return;
+  }
+  let q = `set=1&on=1&left=${trip.left.toFixed(0)}&pct=${trip.pct.toFixed(1)}&car=${trip.car.toFixed(0)}&run=${trip.run.toFixed(0)}&walk=${trip.walk.toFixed(0)}&mode=${trip.mode}`;
+  q += turn
+    ? `&man=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || '')}`
+    : '&man=0&dist=0&ang=0';
   fetch('/api/nav?' + q, { cache: 'no-store' }).catch(() => {});
 }
 
 function updateTurnHint3D() {
   const box = $('turn-hint');
-  if (!box) return;
+  if (box) box.hidden = true;
   const R = window.DZ_ROUTER;
   const pos = gps3D.disp || gps3D.pos;
   const turn = R && route3DRes && pos && gps3D.on ? R.nextTurn(route3DRes.pts, pos[0], pos[1]) : null;
   const show = !!(turn && turn.off <= 45 && turn.dist <= 100);
-  publishNav3D(show ? turn : null);
-  if (!show) { box.hidden = true; return; }
-  box.hidden = false;
-  box.querySelector('.th-arrow').innerHTML = R.turnArrowSvg(turn.ang);
-  box.querySelector('.th-dist').textContent = `${Math.round(turn.dist)} м`;
-  box.querySelector('.th-text').textContent = turn.text;
+  const trip = routeTrip3D();
+  const sum = $('rt-summary');
+  if (sum && trip) {
+    sum.hidden = true;
+    sum.innerHTML = '';
+  } else if (sum) {
+    sum.hidden = false;
+  }
+  publishNav3D(show ? turn : null, trip);
 }
 
 function stepGps3D(dt) {
   if (!gps3D.on || !gps3D.target) return;
   const R = window.DZ_ROUTER;
-  if (!gps3D.disp || !gps3D.from || Math.hypot(gps3D.target[0] - gps3D.disp[0], gps3D.target[1] - gps3D.disp[1]) > 120) {
+  if (!gps3D.disp || !gps3D.from || Math.hypot(gps3D.target[0] - gps3D.disp[0], gps3D.target[1] - gps3D.disp[1]) > 450) {
     gps3D.disp = gps3D.target.slice();
   } else {
     const u = Math.min(1.35, (performance.now() - (gps3D.fixAt || 0)) / Math.max(1, gps3D.fixDur || 1));
@@ -2749,15 +2773,16 @@ async function pollGps3D() {
     gps3D.errShown = false;
     if (d.ok && typeof d.x === 'number' && typeof d.z === 'number') {
       const fixTs = typeof d.ts === 'number' && d.ts > 0 ? d.ts : performance.now() / 1000;
+      if (gps3D.fixTs && fixTs + 0.001 < gps3D.fixTs) return;
       if (gps3D.fixTs !== fixTs) {
         const next = [d.x, d.z];
-        if (!gps3D.disp || Math.hypot(d.x - gps3D.disp[0], d.z - gps3D.disp[1]) > 120) {
+        if (!gps3D.disp || Math.hypot(d.x - gps3D.disp[0], d.z - gps3D.disp[1]) > 450) {
           gps3D.disp = next.slice();
           gps3D.from = next.slice();
           gps3D.fixDur = 1;
         } else {
           gps3D.from = gps3D.disp.slice();
-          const gap = gps3D.fixTs ? Math.min(0.55, Math.max(0.12, fixTs - gps3D.fixTs)) : 0.35;
+          const gap = gps3D.fixTs ? Math.min(0.8, Math.max(0.12, fixTs - gps3D.fixTs)) : 0.35;
           gps3D.fixDur = gap * 1000;
         }
         gps3D.target = next;
@@ -2770,6 +2795,7 @@ async function pollGps3D() {
         DZ_ROUTER.noteCourse(gps3D.course, d.x, d.z, typeof d.heading === 'number' ? d.heading : null, performance.now(), route3DRes && route3DRes.pts);
       }
       if (!gps3D.disp) stepGps3D(0.016);
+      updateTurnHint3D();
       followRouteFromMe3D();
       if (!route3D.fromMe) updateRouteProgress3D();
     }

@@ -5,7 +5,7 @@
 <title>DayzHelper — карта</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=26">
+<link rel="stylesheet" href="app/style.css?v=28">
 </head>
 <body>
 <div id="top-tabs">
@@ -21,6 +21,13 @@
   </div>
 </div>
 <div id="settings-view" hidden>
+  <div class="sv-card">
+    <h2>🗺 Карта</h2>
+    <p class="sv-hint">Выбор карты открывает её сразу.</p>
+    <label class="sv-lbl" for="map-select">Карта</label>
+    <select id="map-select" title="Карта"></select>
+  </div>
+
   <div class="sv-card">
     <h2>👥 Друзья на карте (обмен координатами)</h2>
     <p class="sv-hint">После ника обмен включается сам. Друзья видят тебя и твои метки на 2D- и 3D-карте, пока открыто приложение и включён <b>📡 Live GPS</b>.</p>
@@ -102,9 +109,6 @@
       <button id="hide-side" class="icon" title="Скрыть панель (Num 4)">⟨</button>
     </header>
 
-    <div class="row">
-      <select id="map-select" title="Карта"></select>
-    </div>
     <div class="row search">
       <input id="search" type="search" placeholder="Город, лут или координаты 067 023" autocomplete="off">
       <div id="search-results"></div>
@@ -316,6 +320,6 @@
 <script src="app/version.js?v=3" defer></script>
 <script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=3" defer></script>
-<script src="app/map.js?v=31" defer></script>
+<script src="app/map.js?v=35" defer></script>
 </body>
 </html>

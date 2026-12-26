@@ -1254,10 +1254,9 @@
       const R = DZ_ROUTER;
       const left = Math.max(0, routeRes.dist - along);
       const sum = $("#rt-summary");
-      if (sum && along > 0) {
-        sum.innerHTML =
-          `<b>${R.fmtDist(left)}</b> · 🚗 ${R.fmtTime(left / Math.max(1, routeRes.dist) * routeRes.eta.car)}` +
-          `<small>🏃 бег ${R.fmtTime(left / 5.5)} · 🚶 шаг ${R.fmtTime(left / 2.3)}</small>`;
+      if (sum) {
+        sum.hidden = true;
+        sum.innerHTML = "";
       }
     }
     renderRouteHud(routeRes, loc);
@@ -1301,9 +1300,8 @@
     drawRouteGeometry(res, 0);
     renderRouteHud(res);
     updateTurnHint();
-    $("#rt-summary").innerHTML =
-      `<b>${R.fmtDist(res.dist)}</b> · 🚗 ${R.fmtTime(res.eta.car)}` +
-      `<small>🏃 бег ${R.fmtTime(res.eta.run)} · 🚶 шаг ${R.fmtTime(res.eta.walk)}</small>`;
+    $("#rt-summary").hidden = true;
+    $("#rt-summary").innerHTML = "";
     const st = $("#rt-steps");
     st.innerHTML = "";
     for (const mv of res.maneuvers) {
@@ -1443,7 +1441,10 @@
   function wire() {
     const sel = $("#map-select");
     for (const m of maps) sel.append(new Option(m.title, m.key));
-    sel.addEventListener("change", () => openMap(sel.value));
+    sel.addEventListener("change", () => {
+      document.querySelector('#top-tabs .tt[data-view="map"]')?.click();
+      openMap(sel.value);
+    });
 
     document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
     document.querySelectorAll("#base-select button").forEach((b) => b.addEventListener("click", () => setBase(b.dataset.base)));
@@ -1617,30 +1618,55 @@
   // ---------- Live GPS (из tools/live_tracker.py) ----------
   const GPS_URL = "/pos";
   const REMOTE = !["127.0.0.1", "localhost", "::1"].includes(location.hostname);
-  const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, marker: null, pos: null, errShown: false, routeAt: null, arrived: false, course: null };
+  const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, navTimer: null, marker: null, pos: null, errShown: false, routeAt: null, arrived: false, course: null };
 
-  function publishNav(turn) {
+  function routeTrip() {
+    const R = window.DZ_ROUTER;
+    if (!R || !routeRes || !(routeRes.dist >= 0)) return null;
+    const pos = gps.disp || gps.pos;
+    const loc = pos ? R.locateOnRoute(routeRes.pts, pos[0], pos[1]) : null;
+    const along = loc && loc.off < 45 ? loc.along : 0;
+    const left = Math.max(0, routeRes.dist - along);
+    const scale = left / Math.max(1, routeRes.dist);
+    return {
+      left,
+      pct: Math.max(0, Math.min(100, (along / Math.max(1, routeRes.dist)) * 100)),
+      car: scale * (routeRes.eta?.car || 0),
+      run: left / 5.5,
+      walk: left / 2.3,
+      mode: routeState.mode === "foot" ? "foot" : "car",
+    };
+  }
+
+  function publishNav(turn, trip) {
     if (REMOTE) return;
-    const q = turn
-      ? `set=1&on=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || "")}`
-      : "set=1&on=0";
+    if (!trip) {
+      fetch("/api/nav?set=1&on=0", { cache: "no-store" }).catch(() => {});
+      return;
+    }
+    let q = `set=1&on=1&left=${trip.left.toFixed(0)}&pct=${trip.pct.toFixed(1)}&car=${trip.car.toFixed(0)}&run=${trip.run.toFixed(0)}&walk=${trip.walk.toFixed(0)}&mode=${trip.mode}`;
+    q += turn
+      ? `&man=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || "")}`
+      : "&man=0&dist=0&ang=0";
     fetch("/api/nav?" + q, { cache: "no-store" }).catch(() => {});
   }
 
   function updateTurnHint() {
     const box = $("#turn-hint");
-    if (!box) return;
+    if (box) box.hidden = true;
     const R = window.DZ_ROUTER;
     const pos = gps.disp || gps.pos;
-    const mapHidden = $("#app") && $("#app").style.display === "none";
     const turn = R && routeRes && pos && gps.on ? R.nextTurn(routeRes.pts, pos[0], pos[1]) : null;
     const show = !!(turn && turn.off <= 45 && turn.dist <= 100);
-    publishNav(show ? turn : null);
-    if (mapHidden || !show) { box.hidden = true; return; }
-    box.hidden = false;
-    box.querySelector(".th-arrow").innerHTML = R.turnArrowSvg(turn.ang);
-    box.querySelector(".th-dist").textContent = `${Math.round(turn.dist)} м`;
-    box.querySelector(".th-text").textContent = turn.text;
+    const trip = routeTrip();
+    const sum = $("#rt-summary");
+    if (sum && trip) {
+      sum.hidden = true;
+      sum.innerHTML = "";
+    } else if (sum) {
+      sum.hidden = false;
+    }
+    publishNav(show ? turn : null, trip);
   }
 
   function setMapRotation(deg) {
@@ -1685,7 +1711,7 @@
     if (!gps.on || !gps.target || !map) return;
     const dt = Math.min(0.1, (ts - (gps.lastTs || ts)) / 1000);
     gps.lastTs = ts;
-    if (!gps.disp || !gps.from || Math.hypot(gps.target[0] - gps.disp[0], gps.target[1] - gps.disp[1]) > 120) {
+    if (!gps.disp || !gps.from || Math.hypot(gps.target[0] - gps.disp[0], gps.target[1] - gps.disp[1]) > 450) {
       gps.disp = gps.target.slice();
     } else {
       const u = gpsProgress(ts);
@@ -1730,16 +1756,17 @@
       gps.errShown = false;
       if (d.ok && typeof d.x === "number" && typeof d.z === "number") {
         const fixTs = typeof d.ts === "number" && d.ts > 0 ? d.ts : performance.now() / 1000;
+        if (gps.fixTs && fixTs + 0.001 < gps.fixTs) return;
         if (gps.fixTs !== fixTs) {
           const now = performance.now();
           const next = [d.x, d.z];
-          if (!gps.disp || Math.hypot(d.x - gps.disp[0], d.z - gps.disp[1]) > 120) {
+          if (!gps.disp || Math.hypot(d.x - gps.disp[0], d.z - gps.disp[1]) > 450) {
             gps.disp = next.slice();
             gps.from = next.slice();
             gps.fixDur = 1;
           } else {
             gps.from = gps.disp.slice();
-            const gap = gps.fixTs ? Math.min(0.55, Math.max(0.12, fixTs - gps.fixTs)) : 0.35;
+            const gap = gps.fixTs ? Math.min(0.8, Math.max(0.12, fixTs - gps.fixTs)) : 0.35;
             gps.fixDur = gap * 1000;
           }
           gps.target = next;
@@ -1759,6 +1786,8 @@
           gps.marker = L.marker(L.latLng(d.z, d.x), { icon: ic, zIndexOffset: 2000, interactive: false }).addTo(map);
         }
         if (!gps.raf) gps.raf = requestAnimationFrame(gpsAnimate);
+        if (!gps.navTimer) gps.navTimer = setInterval(updateTurnHint, 200);
+        updateTurnHint();
         followRouteFromMe();
         if (!routeState.fromMe) updateRouteProgress();
       }
@@ -1785,6 +1814,7 @@
     } else {
       if (!REMOTE) fetch("/api/gps/stop", { cache: "no-store" }).catch(() => {});
       clearInterval(gps.timer); gps.timer = null;
+      clearInterval(gps.navTimer); gps.navTimer = null;
       if (gps.marker) { gps.marker.remove(); gps.marker = null; }
       if (gps.raf) { cancelAnimationFrame(gps.raf); gps.raf = 0; }
       gps.pos = gps.target = gps.disp = null;

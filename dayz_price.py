@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import filedialog
 import traceback
 from pathlib import Path
@@ -88,7 +89,7 @@ DEFAULTS = {"auto": True, "only_dayz": True, "hover_ms": 300, "popup_s": 5, "pan
             # место стрелки маршрута в окне игры. None — сверху по центру
             "nav_pos": None,
             # вид: прозрачность в процентах и свои цвета (роль: "#rrggbb")
-            "clear": {"panel": 45, "menu": 20, "popup": 5}, "colors": {},
+            "clear": {"panel": 45, "menu": 20, "popup": 5, "nav": 45}, "colors": {},
             "edge": 55}  # зазор между прижатой панелью и краем, в точках экрана
 
 
@@ -719,8 +720,8 @@ COLORS = {"bg": "#0c0d10", "ink": "#f3efe8", "ok": "#3fae62", "acc": "#ff7a2f",
 COLOR_TITLES = {"bg": "Фон", "ink": "Название и кнопки", "ok": "Цена",
                 "acc": "Рамка и «Нет в таблице»", "warn": "Предупреждения", "mute": "Мелкий текст"}
 CLEAR_TITLES = {"panel": "Прозрачность панели", "menu": "Прозрачность меню",
-                "popup": "Прозрачность таблички"}
-CLEAR_MAX = {"panel": 100, "menu": 80, "popup": 80}
+                "popup": "Прозрачность таблички", "nav": "Прозрачность маршрута"}
+CLEAR_MAX = {"panel": 100, "menu": 80, "popup": 80, "nav": 80}
 PALETTE = ("#ffffff", "#ebe8dd", "#b9beb4", "#7d837b", "#4a504b", "#2b302d", "#14181a", "#000000", "#101c33",
            "#ff5c5c", "#e0583a", "#f0a040", "#ffe066", "#8fd18b", "#3ddc84", "#4dd9e8", "#5aa9ff", "#c58bff",
            "#ff8fc7", "#8c2f2f", "#8a5a1c", "#6b6b1f", "#2f6b3a", "#1f6b6b", "#24508f", "#5a3a8c", "#7a2f5c")
@@ -1244,26 +1245,44 @@ class App:
         for w in (self.back, self.panel):
             self.make_draggable(w)
 
+    def nav_back_window(self):
+        """Подложка блока маршрута: тот же чёрный фон, прозрачность как у панели цен."""
+        win = tk.Toplevel(self.root, bg="#0b0b0b")
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", self.opacity("nav"))
+        return win
+
     def build_nav(self):
-        """Стрелка маршрута поверх игры. Фон прозрачный, сама табличка чёрная."""
+        """Стрелка маршрута поверх игры. Подложка полупрозрачная, текст и стрелка яркие."""
+        self.nav_back_man = self.nav_back_window()
+        self.nav_back_plate = self.nav_back_window()
         self.nav = tk.Toplevel(self.root, bg=CLEAR)
         self.nav.withdraw()
         self.nav.overrideredirect(True)
         self.nav.attributes("-topmost", True)
         self.nav.attributes("-transparentcolor", CLEAR)
-        plate = tk.Frame(self.nav, bg="#0b0b0b", highlightbackground="#2a2a2a", highlightthickness=1)
-        plate.pack()
-        self.nav_arrow = tk.Canvas(plate, width=52, height=52, bg="#0b0b0b", highlightthickness=0)
-        self.nav_arrow.pack(side="left", padx=(8, 4), pady=6)
-        text = tk.Frame(plate, bg="#0b0b0b")
-        text.pack(side="left", padx=(0, 12), pady=6)
-        self.nav_dist = tk.Label(text, text="", bg="#0b0b0b", fg="#f2f2f2",
-                                 font=("Segoe UI", 16, "bold"), anchor="w")
+        row = tk.Frame(self.nav, bg=CLEAR)
+        row.pack()
+        self.nav_row = row
+        self.nav_man = tk.Frame(row, bg=CLEAR, highlightbackground="#2a2a2a", highlightthickness=1)
+        self.nav_arrow = tk.Canvas(self.nav_man, width=42, height=42, bg=CLEAR, highlightthickness=0)
+        self.nav_arrow.pack(side="left", padx=(8, 2), pady=7)
+        text = tk.Frame(self.nav_man, bg=CLEAR)
+        text.pack(side="left", padx=(0, 10), pady=7)
+        self.nav_dist = tk.Label(text, text="", bg=CLEAR, fg="#f2f2f2",
+                                 font=("Segoe UI", 13, "bold"), anchor="w")
         self.nav_dist.pack(anchor="w")
-        self.nav_text = tk.Label(text, text="", bg="#0b0b0b", fg="#d8d8d8",
-                                 font=("Segoe UI", 10), anchor="w")
+        self.nav_text = tk.Label(text, text="", bg=CLEAR, fg="#d8d8d8",
+                                 font=("Segoe UI", 9), anchor="w")
         self.nav_text.pack(anchor="w")
-        for w in (self.nav, plate, self.nav_arrow, text, self.nav_dist, self.nav_text):
+        plate = tk.Frame(row, bg=CLEAR, highlightbackground="#2a2a2a", highlightthickness=1)
+        plate.pack(side="left")
+        self.nav_plate = plate
+        self.nav_line = tk.Canvas(plate, width=368, height=56, bg=CLEAR, highlightthickness=0)
+        self.nav_line.pack(padx=(6, 10), pady=2)
+        for w in (self.nav, row, plate, self.nav_man, self.nav_arrow, text, self.nav_dist, self.nav_text, self.nav_line):
             w.bind("<Button-1>", self.nav_drag_start)
             w.bind("<B1-Motion>", self.nav_drag_move)
             w.bind("<ButtonRelease-1>", self.nav_drag_end)
@@ -1277,19 +1296,20 @@ class App:
         mirror = ang < 0
 
         def xy(x, y):
-            return (52 - x if mirror else x, y)
+            x, y = x * 42 / 52, y * 42 / 52
+            return (42 - x if mirror else x, y)
 
         def line(points):
             flat = []
             for x, y in points:
                 flat.extend(xy(x, y))
-            c.create_line(*flat, fill="#ff7a2f", width=6, capstyle="round", joinstyle="round", smooth=kind in ("slight", "uturn"))
+            c.create_line(*flat, fill="#e8772a", width=4, capstyle="round", joinstyle="round", smooth=kind in ("slight", "uturn"))
 
         def head(points):
             flat = []
             for x, y in points:
                 flat.extend(xy(x, y))
-            c.create_polygon(*flat, fill="#ff7a2f", outline="#ff7a2f")
+            c.create_polygon(*flat, fill="#e8772a", outline="#e8772a")
 
         if kind == "straight":
             line(((26, 44), (26, 18)))
@@ -1307,31 +1327,118 @@ class App:
             line(((16, 44), (16, 18), (20, 10), (32, 10), (36, 18), (36, 34)))
             head(((36, 44), (28, 32), (44, 32)))
 
+    def draw_nav_line(self, pct, left, ride, run, walk, mode):
+        """Данные маршрута стоят на линии: оранжевый пройденный участок, ромбы и подписи как у полосы маршрута."""
+        c = self.nav_line
+        c.delete("all")
+        x0, x1, y = 18, 268, 15
+        fill = x0 + (x1 - x0) * max(0.0, min(100.0, float(pct or 0))) / 100.0
+        c.create_line(x0, y, x1, y, fill="#3d3d3d", width=2)
+        if fill > x0 + 0.5:
+            c.create_line(x0, y, fill, y, fill="#e8772a", width=2)
+        c.create_polygon(x0, y - 5, x0 + 5, y, x0, y + 5, x0 - 5, y, fill="#e8772a", outline="#e8772a")
+        end_on = float(pct or 0) >= 99.5
+        c.create_polygon(x1, y - 5, x1 + 5, y, x1, y + 5, x1 - 5, y,
+                         fill="#e8772a" if end_on else CLEAR,
+                         outline="#e8772a" if end_on else "#9a9a9a")
+        c.create_polygon(fill, y - 4, fill + 4, y, fill, y + 4, fill - 4, y, fill="#e8772a", outline="#e8772a")
+        c.create_text(360, 15, text=self.nav_hud_dist(left), fill="#e8772a", anchor="e",
+                      font=("Segoe UI", 12, "bold"))
+        face = tkfont.Font(font=("Segoe UI", 9))
+        ride_kind = "run" if mode == "foot" else "car"
+        ride_lbl = "бег" if mode == "foot" else "авто"
+        self.draw_nav_mode(c, ride_kind, 8, f"{ride_lbl} {self.nav_time_text(ride)}", face, "#d8d8d8")
+        run_txt = f"бег {self.nav_time_text(run)}"
+        walk_txt = f"шаг {self.nav_time_text(walk)}"
+        walk_x = 360 - 15 - face.measure(walk_txt)
+        run_x = walk_x - 12 - 15 - face.measure(run_txt)
+        self.draw_nav_mode(c, "run", run_x, run_txt, face, "#d0d0d0")
+        self.draw_nav_mode(c, "walk", walk_x, walk_txt, face, "#d0d0d0")
+
+    def draw_nav_mode(self, c, kind, x, text, face, fill):
+        self.draw_nav_glyph(c, kind, x, 34)
+        c.create_text(x + 15, 40, text=text, fill=fill, anchor="w", font=face)
+
+    def draw_nav_glyph(self, c, kind, x, y):
+        """Маленькая иконка режима тем же оранжевым, что и стрелка поворота."""
+        color = "#e8772a"
+        if kind == "car":
+            c.create_polygon(x + 2, y + 6, x + 4, y + 2, x + 9, y + 2, x + 11, y + 6,
+                             fill=color, outline=color)
+            c.create_rectangle(x + 1, y + 6, x + 12, y + 8, fill=color, outline=color)
+            c.create_oval(x + 2, y + 7, x + 5, y + 10, fill=CLEAR, outline=color)
+            c.create_oval(x + 8, y + 7, x + 11, y + 10, fill=CLEAR, outline=color)
+            return
+        c.create_oval(x + 5, y + 1, x + 8, y + 4, fill=color, outline=color)
+        if kind == "run":
+            c.create_line(x + 6, y + 4, x + 4, y + 7, fill=color, width=2, capstyle="round")
+            c.create_line(x + 5, y + 6, x + 1, y + 5, fill=color, width=2, capstyle="round")
+            c.create_line(x + 5, y + 6, x + 9, y + 4, fill=color, width=2, capstyle="round")
+            c.create_line(x + 4, y + 7, x + 8, y + 11, fill=color, width=2, capstyle="round")
+            c.create_line(x + 4, y + 7, x + 1, y + 10, fill=color, width=2, capstyle="round")
+        else:
+            c.create_line(x + 6, y + 4, x + 6, y + 7, fill=color, width=2, capstyle="round")
+            c.create_line(x + 6, y + 5, x + 3, y + 7, fill=color, width=2, capstyle="round")
+            c.create_line(x + 6, y + 5, x + 9, y + 7, fill=color, width=2, capstyle="round")
+            c.create_line(x + 6, y + 7, x + 8, y + 11, fill=color, width=2, capstyle="round")
+            c.create_line(x + 6, y + 7, x + 4, y + 11, fill=color, width=2, capstyle="round")
+
     def place_nav(self):
         if not self.nav_area:
             return
         self.nav.update_idletasks()
         w, h = self.nav.winfo_reqwidth(), self.nav.winfo_reqheight()
+        plate_w = self.nav_plate.winfo_reqwidth()
+        turn_w = max(0, w - plate_w)
         gx, gy, gw, gh = self.nav_area
         pos = self.cfg.get("nav_pos")
         if isinstance(pos, list):
-            x, y = int(pos[0]), int(pos[1])
+            plate_x, y = int(pos[0]), int(pos[1])
         else:
-            x, y = (gw - w) // 2, 16
-        x = max(0, min(x, max(0, gw - w)))
+            plate_x, y = (gw - plate_w) // 2, 16
+        plate_x = max(turn_w, min(plate_x, max(turn_w, gw - plate_w)))
         y = max(0, min(y, max(0, gh - h)))
-        self.nav.geometry(f"{w}x{h}+{gx + x}+{gy + y}")
+        self.nav.geometry(f"{w}x{h}+{gx + plate_x - turn_w}+{gy + y}")
+        if self.nav.winfo_viewable():
+            self.place_nav_back()
+
+    def place_nav_back(self):
+        """Подложки встают точно под блоки, зазор между ними остаётся прозрачным."""
+        self.nav.update_idletasks()
+        self.set_nav_alpha()
+        pairs = [(self.nav_back_plate, self.nav_plate, True),
+                 (self.nav_back_man, self.nav_man, self.nav_man.winfo_ismapped())]
+        for back, widget, on in pairs:
+            if not on:
+                if back.winfo_viewable():
+                    back.withdraw()
+                continue
+            back.geometry(f"{widget.winfo_width()}x{widget.winfo_height()}+{widget.winfo_rootx()}+{widget.winfo_rooty()}")
+            if not back.winfo_viewable():
+                back.deiconify()
+            back.lift()
+            back.attributes("-topmost", True)
+            make_overlay(back, True, True)
+        self.nav.lift()
+
+    def set_nav_alpha(self):
+        alpha = self.opacity("nav")
+        self.nav_back_man.attributes("-alpha", alpha)
+        self.nav_back_plate.attributes("-alpha", alpha)
 
     def show_nav(self):
         self.place_nav()
         if not self.nav.winfo_viewable():
             self.nav.deiconify()
-            self.nav.lift()
+        self.place_nav_back()
+        self.nav.lift()
+        self.nav.attributes("-topmost", True)
         make_overlay(self.nav, not self.nav_movable, True)
 
     def hide_nav(self):
-        if self.nav.winfo_viewable():
-            self.nav.withdraw()
+        for win in (self.nav, self.nav_back_man, self.nav_back_plate):
+            if win.winfo_viewable():
+                win.withdraw()
         self.nav_movable = False
 
     def nav_drag_start(self, e):
@@ -1350,7 +1457,7 @@ class App:
         w, h = self.nav.winfo_width(), self.nav.winfo_height()
         nx = max(0, min(x - self.nav_drag[0] - gx, max(0, gw - w)))
         ny = max(0, min(y - self.nav_drag[1] - gy, max(0, gh - h)))
-        self.cfg["nav_pos"] = [int(nx), int(ny)]
+        self.cfg["nav_pos"] = [int(nx + self.nav_plate.winfo_x()), int(ny)]
         self.place_nav()
         if (user32.GetAsyncKeyState(1) | user32.GetAsyncKeyState(2)) & 0x8000:
             self.root.after(10, self.nav_drag_tick)
@@ -1371,17 +1478,61 @@ class App:
         self.nav_drag_stop()
         return "break"
 
+    def nav_dist_text(self, meters):
+        meters = float(meters or 0)
+        if meters >= 1000:
+            return f"{meters / 1000:.2f} км"
+        return f"{int(round(meters))} м"
+
+    def nav_hud_dist(self, meters):
+        meters = float(meters or 0)
+        if meters < 1000:
+            return f"{int(round(meters))} м"
+        return f"{meters / 1000:.1f}".replace(".", ",") + " км"
+
+    def nav_time_text(self, sec):
+        s = max(1, int(round(float(sec or 0))))
+        if s < 60:
+            return f"{s} сек"
+        m = s // 60
+        if m < 60:
+            return f"{m} мин"
+        return f"{m // 60} ч {m % 60} мин"
+
+    def show_nav_maneuver(self, on):
+        if on:
+            if not self.nav_man.winfo_ismapped():
+                self.nav_man.pack(side="left", before=self.nav_plate, padx=(0, 6))
+        else:
+            self.nav_man.pack_forget()
+
     def watch_nav(self):
         try:
             state = map_bridge.nav_state() if map_bridge else {"on": False}
             self.nav_area = dayz_rect()
             show = bool(state.get("on") and self.nav_area)
             if show:
-                drawn = (round(float(state.get("ang") or 0), 1), int(round(float(state.get("dist") or 0))), state.get("text") or "")
+                man = bool(state.get("man"))
+                mode = "foot" if state.get("mode") == "foot" else "car"
+                left = float(state.get("left") or 0)
+                pct = float(state.get("pct") or 0)
+                car = float(state.get("car") or 0)
+                run = float(state.get("run") or 0)
+                walk = float(state.get("walk") or 0)
+                drawn = (man, mode,
+                         round(float(state.get("ang") or 0), 1),
+                         int(round(float(state.get("dist") or 0))),
+                         state.get("text") or "",
+                         int(round(left)), round(pct, 1),
+                         int(round(car)), int(round(run)), int(round(walk)))
                 if drawn != self.nav_drawn:
-                    self.draw_nav_arrow(drawn[0])
-                    self.nav_dist.config(text=f"{drawn[1]} м")
-                    self.nav_text.config(text=drawn[2])
+                    self.show_nav_maneuver(man)
+                    if man:
+                        self.draw_nav_arrow(drawn[2])
+                        self.nav_dist.config(text=f"{drawn[3]} м")
+                        self.nav_text.config(text=drawn[4])
+                    ride = run if mode == "foot" else car
+                    self.draw_nav_line(pct, left, ride, run, walk, mode)
                     self.nav_drawn = drawn
                 self.nav_on = True
                 if not self.nav_drag:
@@ -1578,6 +1729,8 @@ class App:
     def set_alpha(self):
         self.back.attributes("-alpha", self.opacity("menu" if self.interactive else "panel"))
         self.win.attributes("-alpha", self.opacity("popup"))
+        if getattr(self, "nav_back_plate", None):
+            self.set_nav_alpha()
 
     def add_clear(self, key, d):
         self.cfg["clear"][key] = max(0, min(self.cfg["clear"][key] + d, CLEAR_MAX[key]))
@@ -1591,6 +1744,8 @@ class App:
             self.look_job = self.root.after(1500, self.set_alpha)
         elif key == "popup":
             self.show_sample()
+        elif key == "nav":
+            self.set_nav_alpha()
 
     def pick(self, role):
         self.picking = None if self.picking == role else role
@@ -1629,9 +1784,10 @@ class App:
                         w.config(**{opt: swap[old]})
             for c in w.winfo_children():
                 walk(c)
-        for w in (self.back, self.panel, self.win):
+        for w in (self.back, self.panel, self.win, self.nav):
             walk(w)
         self.panel.attributes("-transparentcolor", CLEAR)
+        self.nav.attributes("-transparentcolor", CLEAR)
         self.save()
         self.show_sample()
 

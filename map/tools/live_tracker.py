@@ -498,18 +498,49 @@ def estimate_shift_px(prev_g: np.ndarray, cur_g: np.ndarray, orig_w: int, orig_h
     return ix * sx, iy * sy
 
 
+def _marker_masks(arr, cx, cy):
+    h, w = arr.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    radius = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+    scale = min(w, h) / 305.0
+    core = radius <= 8.0 * scale
+    ring = (radius >= 7.0 * scale) & (radius <= 18.0 * scale)
+    outer = (radius >= 24.0 * scale) & (radius <= 40.0 * scale)
+    return core, ring, outer, scale
+
+
+def minimap_marker_center(im: Image.Image, center=None):
+    """Центр значка игрока. На светлой городской мини-карте кольцо почти не отличается яркостью от дороги."""
+    arr = np.asarray(im.convert("RGB"))
+    h, w = arr.shape[:2]
+    if h < 40 or w < 40:
+        return None
+    cx, cy = center if center else ((w - 1) / 2.0, (h - 1) / 2.0)
+    r = arr[:, :, 0].astype(np.int16)
+    g = arr[:, :, 1].astype(np.int16)
+    b = arr[:, :, 2].astype(np.int16)
+    orange = (r > 150) & (r > g + 15) & (r > b + 25) & (g > 60)
+    y0, y1 = max(0, int(cy - 28)), min(h, int(cy + 29))
+    x0, x1 = max(0, int(cx - 28)), min(w, int(cx + 29))
+    ys, xs = np.where(orange[y0:y1, x0:x1])
+    if len(xs) < 12:
+        return None
+    mx, my = float(xs.mean() + x0), float(ys.mean() + y0)
+    if (mx - cx) ** 2 + (my - cy) ** 2 > 18.0 ** 2:
+        return None
+    return mx, my
+
+
 def has_minimap_marker(im: Image.Image, center=None) -> bool:
     """На мини-карте значок игрока всегда в центре. На большой карте его там нет."""
+    if minimap_marker_center(im, center) is not None:
+        return True
     arr = np.asarray(im.convert("RGB")).astype(np.float32)
     h, w = arr.shape[:2]
     if h < 40 or w < 40:
         return False
     cx, cy = center if center else ((w - 1) / 2.0, (h - 1) / 2.0)
-    yy, xx = np.mgrid[0:h, 0:w]
-    radius = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
-    scale = min(w, h) / 305.0
-    ring = (radius >= 7.0 * scale) & (radius <= 17.0 * scale)
-    outer = (radius >= 22.0 * scale) & (radius <= 32.0 * scale)
+    core, ring, outer, _scale = _marker_masks(arr, cx, cy)
     if not ring.any() or not outer.any():
         return False
     bright = arr.mean(axis=2)
@@ -528,7 +559,9 @@ def accept_minimap_fix(x, z, quality, last_x, last_z):
     Пока позиции ещё нет, для старта нужны хотя бы две согласные подписи."""
     if x is None or z is None:
         return None, None
-    if quality >= 1:
+    if quality >= 2:
+        return x, z
+    if quality >= 1 and last_x is not None and math.hypot(x - last_x, z - last_z) <= 40.0:
         return x, z
     return None, None
 
@@ -606,7 +639,10 @@ async def tracker_loop(region: dict, interval: float):
                 im, player = grab_padded(sct, region)
                 cur_gray = center_gray(im)
                 prev = (last_x, last_z) if last_x is not None else None
-                marker = has_minimap_marker(im, player)
+                found = minimap_marker_center(im, player)
+                if found is not None:
+                    player = found
+                marker = found is not None or has_minimap_marker(im, player)
                 x = z = None
                 cell = None
                 quality = 0
@@ -619,31 +655,36 @@ async def tracker_loop(region: dict, interval: float):
                         else:
                             cached_cell = cached_cell * 0.8 + cell * 0.2
 
-                # Большая карта прячет мини-карту. Центр старой области тогда не игрок,
-                # координаты берём из строки внизу экрана.
+                # Значок на светлой мини-карте иногда не узнаётся. Пока сетка читается рядом
+                # с прошлой точкой, большую карту не трогаем: чужая строка OCR уводит метку.
+                if x is None and z is None and last_x is not None:
+                    mx, mz, cell, quality = await parse_minimap(im, cached_cell, prev, player)
+                    mx, mz = accept_minimap_fix(mx, mz, quality, last_x, last_z)
+                    gap = max(0.2, t0 - last_t) if last_t else 0.35
+                    if mx is not None and math.hypot(mx - last_x, mz - last_z) <= MAX_SPEED * gap + 20.0:
+                        x, z = mx, mz
+                        marker = True
+                        if cell:
+                            if cached_cell is None or abs(cell - cached_cell) > cached_cell * 0.15:
+                                cached_cell = cell
+                            else:
+                                cached_cell = cached_cell * 0.8 + cell * 0.2
+
+                # Большая карта прячет мини-карту. Координаты берём из строки внизу экрана.
                 if x is None and z is None:
                     fx, fz = await parse_fullmap_coords(sct)
                     if fx is not None and fz is not None:
                         x, z = fx, fz
                         quality = 2
-                    elif not marker and last_x is not None:
-                        mx, mz, cell, quality = await parse_minimap(im, cached_cell, prev, player)
-                        mx, mz = accept_minimap_fix(mx, mz, quality, last_x, last_z)
-                        if mx is not None and math.hypot(mx - last_x, mz - last_z) <= 40.0:
-                            x, z = mx, mz
-                            if cell:
-                                if cached_cell is None or abs(cell - cached_cell) > cached_cell * 0.15:
-                                    cached_cell = cell
-                                else:
-                                    cached_cell = cached_cell * 0.8 + cell * 0.2
 
-                # Если OCR не увидел X или Z (цифры закрыты домами/иконками) — добираем сдвиг по фазовой корреляции
+                # Если цифры сетки пропали, карту всё ещё можно вести по сдвигу картинки.
                 if marker and (x is None or z is None) and last_x is not None and cached_cell and prev_gray is not None:
                     sh = estimate_shift_px(prev_gray, cur_gray, im.size[0], im.size[1])
                     if sh is not None:
                         dx_m = sh[0] / cached_cell * 100.0
                         dz_m = -sh[1] / cached_cell * 100.0
-                        if abs(dx_m) < 40.0 and abs(dz_m) < 40.0:
+                        step = MAX_SPEED * max(0.2, t0 - last_t) + 8.0
+                        if abs(dx_m) < step and abs(dz_m) < step:
                             if x is None: x = last_x + dx_m
                             if z is None: z = last_z + dz_m
                 prev_gray = cur_gray if marker else None
@@ -652,11 +693,9 @@ async def tracker_loop(region: dict, interval: float):
                     speed = 0.0
                     if last_x is not None:
                         dist = math.hypot(x - last_x, z - last_z)
-                        allowed = MAX_SPEED * max(0.2, t0 - last_t) + 15.0
-                        # Сканер какое-то время не видел мини-карту: устойчивую новую точку принимаем сразу,
-                        # иначе метка так и остаётся позади, пока игрок уже уехал.
-                        stale = (t0 - last_t) > 0.9
-                        if dist > allowed and not (stale and quality >= 2):
+                        # За один кадр машина не уезжает на 40 м. Большой скачок принимаем
+                        # только если следующая точка его подтверждает, иначе метка улетает в лес.
+                        if dist > 40.0:
                             # Физически невозможный скачок: ждём подтверждения несколькими кадрами подряд
                             if jump_buf and math.hypot(x - jump_buf[-1][0], z - jump_buf[-1][1]) > 25.0:
                                 jump_buf = []

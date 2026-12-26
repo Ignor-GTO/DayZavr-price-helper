@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -141,21 +142,45 @@ _SHARE_VIEW_LOCK = threading.Lock()
 
 # Подсказка поворота для окна поверх игры. Карта присылает её, пока ведёт маршрут.
 _NAV_LOCK = threading.Lock()
-_NAV = {"on": False, "dist": 0.0, "ang": 0.0, "text": "", "ts": 0.0}
+_NAV = {
+    "on": False, "man": False, "dist": 0.0, "ang": 0.0, "text": "",
+    "left": 0.0, "pct": 0.0, "car": 0.0, "run": 0.0, "walk": 0.0, "mode": "car", "ts": 0.0,
+}
+
+
+def _nav_num(query: dict, name: str) -> float:
+    try:
+        return float((query.get(name) or ["0"])[0])
+    except ValueError:
+        return 0.0
 
 
 def set_nav(query: dict) -> dict:
     on = (query.get("on") or ["0"])[0] == "1"
-    try:
-        dist = float((query.get("dist") or ["0"])[0])
-        ang = float((query.get("ang") or ["0"])[0])
-    except ValueError:
-        dist, ang = 0.0, 0.0
+    man = (query.get("man") or ["0"])[0] == "1"
+    dist = _nav_num(query, "dist")
+    ang = _nav_num(query, "ang")
+    left = _nav_num(query, "left")
+    pct = _nav_num(query, "pct")
+    car = _nav_num(query, "car")
+    run = _nav_num(query, "run")
+    walk = _nav_num(query, "walk")
+    mode = str((query.get("mode") or ["car"])[0])[:8]
     text = str((query.get("text") or [""])[0])[:48]
-    if not on or not (0.0 <= dist <= 500.0) or not (-180.0 <= ang <= 180.0):
-        on, dist, ang, text = False, 0.0, 0.0, ""
+    if mode not in ("car", "foot"):
+        mode = "car"
+    if not on or not (0.0 <= left <= 80000.0) or min(car, run, walk) < 0.0 or max(car, run, walk) > 200000.0:
+        on, man, dist, ang, text, left, pct, car, run, walk, mode = False, False, 0.0, 0.0, "", 0.0, 0.0, 0.0, 0.0, 0.0, "car"
+    elif not man or not (0.0 <= dist <= 500.0) or not (-180.0 <= ang <= 180.0):
+        man, dist, ang, text = False, 0.0, 0.0, ""
+    if on and not (0.0 <= pct <= 100.0):
+        pct = 0.0
     with _NAV_LOCK:
-        _NAV.update({"on": on, "dist": round(dist, 1), "ang": round(ang, 1), "text": text, "ts": time.time()})
+        _NAV.update({
+            "on": on, "man": man, "dist": round(dist, 1), "ang": round(ang, 1), "text": text,
+            "left": round(left, 1), "pct": round(pct, 1), "car": round(car, 1), "run": round(run, 1), "walk": round(walk, 1),
+            "mode": mode, "ts": time.time(),
+        })
         return dict(_NAV)
 
 
@@ -164,7 +189,7 @@ def nav_state() -> dict:
         state = dict(_NAV)
     age = round(time.time() - state["ts"], 2) if state["ts"] else None
     state["age"] = age
-    if age is None or age > 1.6:
+    if age is None or age > 3.5:
         state["on"] = False
     return state
 
@@ -456,6 +481,20 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype)
 
 
+class _MapServer(ThreadingHTTPServer):
+    # На Windows повторное использование порта пускает второй сервер на тот же 28765.
+    # Карта тогда читает чужой /pos, и метка прыгает между двумя состояниями.
+    allow_reuse_address = False
+
+
+def _local_server_ready() -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/version", timeout=0.4) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
 def start_server() -> bool:
     """Поднимает локальный HTTP-сервер карты и /pos (безопасно вызывать повторно)."""
     global _SERVER
@@ -465,11 +504,11 @@ def start_server() -> bool:
         _load_share()
         # 0.0.0.0 — чтобы карту можно было открыть с телефона в той же сети.
         # Запросы не с этого компьютера проходят только при включённой трансляции и верной ссылке.
-        _SERVER = ThreadingHTTPServer(("0.0.0.0", PORT), _Handler)
+        _SERVER = _MapServer(("0.0.0.0", PORT), _Handler)
         threading.Thread(target=_SERVER.serve_forever, daemon=True, name="MapServer").start()
         return True
     except OSError:
-        # Порт уже занят (например, запущен отдельный live_tracker.py)
+        # Порт уже занят основным процессом или отдельным live_tracker.py
         return False
 
 
@@ -615,7 +654,14 @@ def shutdown() -> None:
 
 def map_window_main() -> None:
     """Точка входа процесса окна карты."""
-    start_server()
+    # Сервер и GPS живут в основном процессе. Свой сервер окну карты не нужен:
+    # второй слушатель на том же порту отдаёт другую позицию, и метка улетает.
+    for _ in range(40):
+        if _local_server_ready():
+            break
+        time.sleep(0.1)
+    else:
+        start_server()
     try:
         import webview
     except Exception:
