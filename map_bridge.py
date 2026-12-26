@@ -10,7 +10,10 @@ import asyncio
 import json
 import mimetypes
 import os
+import secrets
 import shutil
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -93,6 +96,10 @@ _CMDS: list[str] = []
 _CMDS_LOCK = threading.Lock()
 _UPDATE = {"text": "", "pct": None}
 _UPDATE_LOCK = threading.Lock()
+_SHARE = {"on": False, "token": ""}
+_SHARE_LOCK = threading.Lock()
+_SHARE_READY = False
+_FIREWALL_RULE = "DayzHelper map"
 
 
 def _update_path() -> Path:
@@ -129,6 +136,132 @@ def push_cmd(cmd: str) -> None:
         _CMDS.append(cmd)
 
 
+def _share_path() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "DayZavrPrices"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "share.json"
+
+
+def _load_share() -> None:
+    global _SHARE_READY
+    if _SHARE_READY:
+        return
+    _SHARE_READY = True
+    try:
+        data = json.loads(_share_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    token = str(data.get("token") or "")
+    if len(token) < 8:
+        token = secrets.token_urlsafe(9)
+    with _SHARE_LOCK:
+        _SHARE["token"] = token
+        _SHARE["on"] = bool(data.get("on"))
+    _save_share()
+    if _SHARE["on"]:
+        _firewall(True)
+
+
+def _save_share() -> None:
+    with _SHARE_LOCK:
+        payload = {"on": bool(_SHARE["on"]), "token": _SHARE["token"]}
+    try:
+        _share_path().write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _firewall(allow: bool) -> bool:
+    subprocess.run(
+        ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={_FIREWALL_RULE}"],
+        capture_output=True, text=True,
+    )
+    if not allow:
+        return True
+    done = subprocess.run(
+        ["netsh", "advfirewall", "firewall", "add", "rule", f"name={_FIREWALL_RULE}",
+         "dir=in", "action=allow", "protocol=TCP", f"localport={PORT}", "profile=any"],
+        capture_output=True, text=True,
+    )
+    return done.returncode == 0
+
+
+def _lan_ips() -> list[str]:
+    found: list[str] = []
+
+    def add(ip: str) -> None:
+        if ip and not ip.startswith("127.") and not ip.startswith("169.254.") and ip not in found:
+            found.append(ip)
+
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.settimeout(0.2)
+        probe.connect(("1.1.1.1", 80))
+        add(probe.getsockname()[0])
+        probe.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            add(info[4][0])
+    except OSError:
+        pass
+    return found
+
+
+def share_info() -> dict:
+    _load_share()
+    with _SHARE_LOCK:
+        on = bool(_SHARE["on"])
+        token = _SHARE["token"]
+    urls = [f"http://{ip}:{PORT}/?k={urllib.parse.quote(token)}" for ip in _lan_ips()] if on else []
+    return {"on": on, "url": urls[0] if urls else "", "urls": urls, "firewall": True}
+
+
+def set_share(on: bool) -> dict:
+    _load_share()
+    with _SHARE_LOCK:
+        if not _SHARE["token"]:
+            _SHARE["token"] = secrets.token_urlsafe(9)
+        _SHARE["on"] = bool(on)
+    _save_share()
+    fw = _firewall(bool(on))
+    info = share_info()
+    info["firewall"] = fw
+    return info
+
+
+def _is_local(host: str) -> bool:
+    return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1") or host.startswith("127.")
+
+
+def _cookie(header: str, name: str) -> str:
+    for part in (header or "").split(";"):
+        if "=" not in part:
+            continue
+        key, value = part.strip().split("=", 1)
+        if key == name:
+            return urllib.parse.unquote(value)
+    return ""
+
+
+def _share_allowed(handler) -> tuple[bool, str | None]:
+    _load_share()
+    with _SHARE_LOCK:
+        on = bool(_SHARE["on"])
+        token = _SHARE["token"]
+    if not on or not token:
+        return False, None
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+    given = (query.get("k") or [""])[0] or _cookie(handler.headers.get("Cookie") or "", "dzshare")
+    if given != token:
+        return False, None
+    cookie = None
+    if (query.get("k") or [""])[0] == token:
+        cookie = f"dzshare={urllib.parse.quote(token)}; Path=/; SameSite=Lax"
+    return True, cookie
+
+
 def _load_prices_bytes() -> bytes:
     """Возвращает актуальный prices.json (сначала из хранилища синхронизации, затем встроенный)."""
     try:
@@ -155,18 +288,46 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
-    def _send(self, code: int, body: bytes, ctype: str):
+    def _send(self, code: int, body: bytes, ctype: str, cookie: str | None = None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
         no_cache = ctype.startswith(("application/json", "text/html", "text/css", "application/javascript"))
         self.send_header("Cache-Control", "no-store" if no_cache else "public, max-age=3600")
+        cookie = cookie or getattr(self, "_share_cookie", None)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        local = _is_local(self.client_address[0])
+        cookie = None
+        if not local:
+            allowed, cookie = _share_allowed(self)
+            if not allowed:
+                msg = "Трансляция карты выключена или ссылка неверная. Включите её в настройках карты на компьютере."
+                self._send(403, msg.encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            # Телефон только смотрит карту: команды клавиш и запуск GPS остаются на компьютере.
+            if path == "/api/cmds":
+                self._send(200, b'{"cmds":[]}', "application/json; charset=utf-8", cookie)
+                return
+            if path in ("/api/gps/start", "/api/gps/stop", "/api/share", "/api/share/start", "/api/share/stop"):
+                self._send(403, b'{"ok":false}', "application/json; charset=utf-8", cookie)
+                return
+        if path == "/api/share":
+            self._send(200, json.dumps(share_info(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            return
+        if path == "/api/share/start":
+            self._send(200, json.dumps(set_share(True), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            return
+        if path == "/api/share/stop":
+            self._send(200, json.dumps(set_share(False), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            return
+        self._share_cookie = cookie
         if path == "/pos":
             with lt.STATE_LOCK:
                 d = dict(lt.STATE)
@@ -223,7 +384,10 @@ def start_server() -> bool:
     if _SERVER is not None:
         return True
     try:
-        _SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), _Handler)
+        _load_share()
+        # 0.0.0.0 — чтобы карту можно было открыть с телефона в той же сети.
+        # Запросы не с этого компьютера проходят только при включённой трансляции и верной ссылке.
+        _SERVER = ThreadingHTTPServer(("0.0.0.0", PORT), _Handler)
         threading.Thread(target=_SERVER.serve_forever, daemon=True, name="MapServer").start()
         return True
     except OSError:

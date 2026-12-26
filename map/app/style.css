@@ -224,6 +224,24 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .sv-actions button:hover { background: #ff8d4d; }
 .sv-status { font-size: 13px; color: #979490; }
 .sv-keys { margin: 0; padding-left: 18px; font-size: 13px; color: #d8d2ca; line-height: 1.7; }
+.sv-share { display: flex; gap: 16px; align-items: flex-start; margin-top: 16px; }
+.sv-share[hidden] { display: none; }
+.sv-qr { flex: none; width: 180px; height: 180px; background: #fff; border-radius: 8px; padding: 8px; }
+.sv-qr svg { display: block; width: 100%; height: 100%; }
+.sv-share-side { flex: 1; min-width: 0; }
+.sv-share-side .sv-actions { margin-top: 10px; }
+@media (max-width: 800px) {
+  .sv-share { flex-direction: column; }
+  #top-tabs { flex-wrap: wrap; }
+  #top-tabs .tb-win { display: none; }
+  #top-tabs .tt { padding: 5px 8px; }
+  .tb-drag { display: none; }
+  #app { position: relative; }
+  #side { position: absolute; z-index: 1200; top: 0; bottom: 0; left: 0; width: min(310px, 88vw); box-shadow: 8px 0 24px #0008; }
+  #map-wrap { width: 100%; }
+  .pv-bar { flex-wrap: wrap; }
+  .pv-bar input { min-width: 0; max-width: none; }
+}
 .sv-card code { background: #0c0d10; border: 1px solid #343230; border-radius: 4px; padding: 1px 5px; font-family: Consolas, monospace; font-size: 12px; color: #ffb07a; }
 #prices-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0c0d10; color: #f3efe8; font-family: "Segoe UI", sans-serif; }
 #prices-view[hidden] { display: none; }

@@ -1495,7 +1495,8 @@
   }
 
   // ---------- Live GPS (из tools/live_tracker.py) ----------
-  const GPS_URL = "http://127.0.0.1:28765/pos";
+  const GPS_URL = "/pos";
+  const REMOTE = !["127.0.0.1", "localhost", "::1"].includes(location.hostname);
   const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, marker: null, pos: null, errShown: false, routeAt: null, arrived: false, course: null };
 
   function updateTurnHint() {
@@ -1606,11 +1607,11 @@
     gps.on = !gps.on;
     gps.errShown = false;
     if (gps.on) {
-      fetch("/api/gps/start", { cache: "no-store" }).catch(() => {});
+      if (!REMOTE) fetch("/api/gps/start", { cache: "no-store" }).catch(() => {});
       pollGps();
       gps.timer = setInterval(pollGps, 350);
     } else {
-      fetch("/api/gps/stop", { cache: "no-store" }).catch(() => {});
+      if (!REMOTE) fetch("/api/gps/stop", { cache: "no-store" }).catch(() => {});
       clearInterval(gps.timer); gps.timer = null;
       if (gps.marker) { gps.marker.remove(); gps.marker = null; }
       if (gps.raf) { cancelAnimationFrame(gps.raf); gps.raf = 0; }
@@ -1668,7 +1669,7 @@
     if (gp) {
       if (typeof gp.follow === "boolean") gps.follow = gp.follow;
       if (typeof gp.rot === "boolean") gps.rot = gp.rot;
-      if (gp.on) setTimeout(toggleGps, 200);
+      if (gp.on && !REMOTE) setTimeout(toggleGps, 200);
     }
   } catch {}
 
@@ -1729,6 +1730,57 @@
   }
   $("#peer-toggle")?.addEventListener("click", () => { const b = $("#peer-box"); b.hidden = !b.hidden; });
   $("#peer-sync")?.addEventListener("click", () => setPeerOn(localStorage.getItem("dzmap.peer_on") !== "1"));
+
+  function drawShare(info) {
+    const on = !!(info && info.on && info.url);
+    const btn = $("#share-toggle");
+    const box = $("#share-box");
+    const status = $("#share-status");
+    if (btn) btn.textContent = on ? "Выключить трансляцию" : "Включить трансляцию";
+    if (box) box.hidden = !on;
+    if (!on) {
+      if (status) status.textContent = info && info.on && !info.url ? "Нет адреса в локальной сети" : "";
+      return;
+    }
+    if ($("#share-url")) $("#share-url").value = info.url;
+    const more = $("#share-more");
+    if (more) more.textContent = (info.urls || []).slice(1).map((u) => "Ещё адрес: " + u).join(" ");
+    if (status) status.textContent = info.firewall === false ? "Windows может спросить доступ к сети" : "Трансляция включена";
+    const qr = $("#share-qr");
+    if (qr && window.qrcode) {
+      const code = qrcode(0, "M");
+      code.addData(info.url);
+      code.make();
+      qr.innerHTML = code.createSvgTag(4, 2);
+    }
+  }
+  async function loadShare() {
+    try {
+      const r = await fetch("/api/share", { cache: "no-store" });
+      if (!r.ok) throw new Error("share");
+      drawShare(await r.json());
+    } catch {
+      const status = $("#share-status");
+      if (status) status.textContent = "Трансляция доступна, когда карта открыта из DayzHelper";
+    }
+  }
+  $("#share-toggle")?.addEventListener("click", async () => {
+    const on = $("#share-toggle").textContent.indexOf("Выключить") === 0;
+    try {
+      const r = await fetch(on ? "/api/share/stop" : "/api/share/start", { cache: "no-store" });
+      if (!r.ok) throw new Error("share");
+      drawShare(await r.json());
+    } catch {
+      const status = $("#share-status");
+      if (status) status.textContent = "Не удалось переключить трансляцию";
+    }
+  });
+  $("#share-copy")?.addEventListener("click", async () => {
+    const url = $("#share-url")?.value || "";
+    try { await navigator.clipboard.writeText(url); toast("Ссылка скопирована"); }
+    catch { $("#share-url")?.select(); }
+  });
+  if (!REMOTE) loadShare();
   if (window.DZPeers) DZPeers.onChange(() => updatePeerMarkers());
   if (window.DZMarks) DZMarks.onChange(() => { if (map) drawMarks(); });
   if (window.DZPeers && DZPeers.ensureOn()) setPeerOn(true);
@@ -1844,7 +1896,15 @@
   }
   wire();
   setTab(UI.tab);
-  toggleSide(UI.side !== false);
+  toggleSide(REMOTE ? innerWidth >= 900 : UI.side !== false);
+  if (REMOTE) {
+    document.body.classList.add("remote-map");
+    gps.follow = true;
+    gps.on = true;
+    updateGpsUi();
+    pollGps();
+    gps.timer = setInterval(pollGps, 350);
+  }
   const h = readHash();
   const det = detected();
   const start = det && det.ok ? det.key

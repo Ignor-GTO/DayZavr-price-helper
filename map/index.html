@@ -5,7 +5,7 @@
 <title>DayzHelper — карта</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=19">
+<link rel="stylesheet" href="app/style.css?v=21">
 </head>
 <body>
 <div id="top-tabs">
@@ -36,6 +36,27 @@
     <div class="sv-actions">
       <button id="peer-sync">Включить обмен</button>
       <span id="peer-status" class="sv-status"></span>
+    </div>
+  </div>
+
+  <div class="sv-card">
+    <h2>📱 Карта на другом устройстве</h2>
+    <p class="sv-hint">Если монитор один, карту можно открыть на телефоне, планшете или ноутбуке в этой же сети. Компьютер с игрой и второе устройство должны быть подключены к одному Wi‑Fi или роутеру.</p>
+    <div class="sv-actions">
+      <button id="share-toggle" type="button">Включить трансляцию</button>
+      <span id="share-status" class="sv-status"></span>
+    </div>
+    <div id="share-box" class="sv-share" hidden>
+      <div id="share-qr" class="sv-qr" aria-label="QR-код ссылки на карту"></div>
+      <div class="sv-share-side">
+        <label class="sv-lbl" for="share-url">Ссылка для телефона или ноутбука</label>
+        <input id="share-url" readonly>
+        <div class="sv-actions">
+          <button id="share-copy" type="button">Скопировать ссылку</button>
+        </div>
+        <p class="sv-sub" id="share-more"></p>
+        <p class="sv-sub">Отсканируйте QR-код камерой или откройте ссылку в браузере. На втором экране будет карта и ваша позиция, если на компьютере включён Live GPS.</p>
+      </div>
     </div>
   </div>
 
@@ -181,7 +202,7 @@
       <h3>Координаты</h3>
       <p class="note">Внизу слева — координаты под курсором в метрах (X — на восток, Y — на север) и в формате «067 023» (сотни метров). В поиск можно вписать любой из них.</p>
       <h3>Откуда данные</h3>
-      <p class="note">Сама карта, названия, лут, тиры, события и зоны собраны из файлов установленной игры и открываются без сети. Обмен с друзьями, их метки, цены из таблицы и обновление программы идут через интернет.</p>
+      <p class="note">Сама карта, названия, лут, тиры, события и зоны собраны из файлов установленной игры и открываются без сети. Обмен с друзьями, их метки, цены из таблицы и обновление программы идут через интернет. Карту на телефоне или ноутбуке в той же сети можно открыть по ссылке или QR-коду во вкладке «Настройки».</p>
     </section>
   </aside>
 
@@ -288,10 +309,11 @@
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
 </script>
+<script src="app/vendor/qrcode/qrcode.js"></script>
 <script src="app/update_live.js?v=1" defer></script>
 <script src="app/version.js?v=1" defer></script>
 <script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=3" defer></script>
-<script src="app/map.js?v=20" defer></script>
+<script src="app/map.js?v=21" defer></script>
 </body>
 </html>

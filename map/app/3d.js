@@ -2565,7 +2565,8 @@ function animate() {
   }
 }
 // ---------- Live GPS в 3D (из tools/live_tracker.py) ----------
-const GPS_URL_3D = 'http://127.0.0.1:28765/pos';
+const GPS_URL_3D = '/pos';
+const REMOTE_3D = !['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
 const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, arrived: false, course: null, target: null, disp: null };
 
 function updateTurnHint3D() {
@@ -2710,12 +2711,12 @@ function toggleGps3D() {
   gps3D.errShown = false;
   setFollowRebuildMode(gps3D.on && gps3D.follow);
   if (gps3D.on) {
-    fetch('/api/gps/start', { cache: 'no-store' }).catch(() => {});
+    if (!REMOTE_3D) fetch('/api/gps/start', { cache: 'no-store' }).catch(() => {});
     gps3D.lastPos = null;
     pollGps3D();
     gps3D.timer = setInterval(pollGps3D, 350);
   } else {
-    fetch('/api/gps/stop', { cache: 'no-store' }).catch(() => {});
+    if (!REMOTE_3D) fetch('/api/gps/stop', { cache: 'no-store' }).catch(() => {});
     clearInterval(gps3D.timer); gps3D.timer = null;
     if (gps3D.grp) gps3D.grp.visible = false;
     gps3D.pos = null; gps3D.lastPos = null; gps3D.target = null; gps3D.disp = null; gps3D.course = null;
@@ -2765,9 +2766,10 @@ try {
   const gp = JSON.parse(localStorage.getItem(GPS_KEY_3D) || 'null');
   if (gp) {
     if (typeof gp.follow === 'boolean') gps3D.follow = gp.follow;
-    if (gp.on) setTimeout(toggleGps3D, 500);
+    if (gp.on && !REMOTE_3D) setTimeout(toggleGps3D, 500);
   }
 } catch {}
+if (REMOTE_3D) setTimeout(() => { if (!gps3D.on) toggleGps3D(); }, 500);
 
 main().catch(err => { statusEl.textContent = 'Ошибка: ' + err.message; console.error(err); });
 if (!RENDER) animate();
