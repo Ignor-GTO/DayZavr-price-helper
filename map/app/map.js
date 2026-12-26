@@ -1030,6 +1030,7 @@
   const routeLayer = L.layerGroup();
   let routeState = { pts: [], mode: "car" };
   let routeRes = null;
+  let routeAlong = 0;
 
   function setRouteStart(x, z) {
     routeState.fromMe = false;
@@ -1059,7 +1060,8 @@
     }
     const last = gps.routeAt, now = performance.now();
     const loc = routeRes && window.DZ_ROUTER && DZ_ROUTER.locateOnRoute(routeRes.pts, x, z);
-    if (loc && loc.off < 35) { updateTurnHint(); return; }
+    // Пока едем по линии, маршрут не пересчитываем: линия и полоса сами едут за игроком.
+    if (loc && loc.off < 35) { updateRouteProgress(); return; }
     if (last && now - last.t < 2000) return;
     gps.routeAt = { x, z, t: now };
     routeState.pts[0] = { x, z };
@@ -1080,6 +1082,7 @@
   function clearRoute() {
     routeState.pts = [];
     routeRes = null;
+    routeAlong = 0;
     routeLayer.clearLayers();
     $("#route-card").hidden = true;
     updateTurnHint();
@@ -1115,18 +1118,54 @@
     if (m < 1000) return `${Math.round(m)} м`;
     return `${(m / 1000).toFixed(1).replace(".", ",")} км`;
   }
-  function routeLegDists(pts) {
+  function waypointAlongs(res) {
     const R = window.DZ_ROUTER;
-    const cum = [0];
-    let acc = 0;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const leg = R && R.findRoute(D.key, [pts[i], pts[i + 1]], routeState.mode, D.places);
-      acc += leg ? leg.dist : Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
-      cum.push(acc);
-    }
-    return cum;
+    return routeState.pts.map((p) => {
+      const loc = R && R.locateOnRoute(res.pts, p.x, p.z);
+      return loc ? loc.along : 0;
+    });
   }
-  function renderRouteHud(res) {
+  function trimRoutePts(pts, along) {
+    if (!pts || pts.length < 2 || !(along > 0)) return pts || [];
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      if (acc + len >= along) {
+        const t = Math.max(0, Math.min(1, (along - acc) / len));
+        return [{ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, cls: b.cls }, ...pts.slice(i)];
+      }
+      acc += len;
+    }
+    return [pts[pts.length - 1]];
+  }
+  function trimRouteSegs(segs, along) {
+    if (!segs || !(along > 0)) return segs || [];
+    const out = [];
+    let acc = 0;
+    for (const seg of segs) {
+      const pts = [];
+      for (let i = 0; i < seg.pts.length; i++) {
+        const [x, z] = seg.pts[i];
+        if (i === 0) {
+          if (acc >= along) pts.push([x, z]);
+          continue;
+        }
+        const [x0, z0] = seg.pts[i - 1];
+        const len = Math.hypot(x - x0, z - z0) || 1;
+        if (acc + len < along) { acc += len; continue; }
+        if (!pts.length) {
+          const t = Math.max(0, Math.min(1, (along - acc) / len));
+          pts.push([x0 + (x - x0) * t, z0 + (z - z0) * t]);
+        }
+        pts.push([x, z]);
+        acc += len;
+      }
+      if (pts.length >= 2) out.push({ cls: seg.cls, pts });
+    }
+    return out;
+  }
+  function renderRouteHud(res, loc) {
     const hud = $("#route-hud");
     const wrap = $("#map-wrap");
     if (!hud) return;
@@ -1137,41 +1176,34 @@
       wrap?.classList.remove("route-on");
       return;
     }
-    const cum = routeLegDists(P);
-    const total = cum[cum.length - 1] || 1;
-    // Ближайшая ещё не пройденная точка: старт уже позади, следующая — первая цель
-    let next = 1;
-    if (gps.pos) {
-      for (let i = 1; i < P.length; i++) {
-        if (Math.hypot(P[i].x - gps.pos[0], P[i].z - gps.pos[1]) > 40) { next = i; break; }
-        next = i;
-      }
+    const cum = waypointAlongs(res);
+    const total = res.dist || cum[cum.length - 1] || 1;
+    const along = loc && loc.off < 45 ? loc.along : 0;
+    let next = P.length - 1;
+    for (let i = 1; i < P.length; i++) {
+      if (cum[i] > along + 25) { next = i; break; }
     }
     const startLbl = routeState.fromMe ? "Я" : "А";
     const marks = P.map((p, i) => {
       const pct = (cum[i] / total) * 100;
-      const lbl = i === 0 ? startLbl : `${String(i).padStart(2, "0")} · ${fmtHudDist(cum[i])}`;
-      const cls = i < next ? "done" : i === next ? "next" : "";
+      const left = i === 0 ? 0 : Math.max(0, cum[i] - along);
+      const lbl = i === 0 ? startLbl : `${String(i).padStart(2, "0")} · ${fmtHudDist(left)}`;
+      const cls = cum[i] <= along + 25 && i < P.length - 1 ? "done" : i === next ? "next" : "";
       return `<div class="rh-pt ${cls}" style="left:calc(28px + (100% - 56px) * ${pct / 100})"><i></i><span>${lbl}</span></div>`;
     }).join("");
-    const fill = Math.max(0, Math.min(100, (cum[next] / total) * 100));
+    const fill = Math.max(0, Math.min(100, (along / total) * 100));
     hud.innerHTML =
       `<div class="rh-side"><div class="rh-kicker"><i></i>МАРШРУТ</div><div class="rh-now">Точка ${next}</div></div>` +
       `<div class="rh-track"><div class="rh-line"><b style="width:${fill}%"></b></div>${marks}</div>`;
     hud.hidden = false;
     wrap?.classList.add("route-on");
   }
-
-  function rebuildRoute() {
-    if (map && !map.hasLayer(routeLayer)) routeLayer.addTo(map);
-    routeLayer.clearLayers();
+  function drawRouteGeometry(res, along) {
     const R = window.DZ_ROUTER;
-    if (!R || !routeState.pts.length) { routeRes = null; $("#route-card").hidden = true; renderRouteHud(null); updateTurnHint(); return; }
-    R.saveRoute(D.key, routeState);
-    // Маркеры А, промежуточные, Б (перетаскиваемые)
+    routeLayer.clearLayers();
     routeState.pts.forEach((pt, idx) => {
       const isA = idx === 0, isB = idx === routeState.pts.length - 1 && routeState.pts.length > 1;
-      if (isA && routeState.fromMe && gps.on) return; // старт = голубая GPS-метка
+      if (isA && routeState.fromMe && gps.on) return;
       const cls = isA ? "a" : isB ? "b" : "v";
       const lbl = isA ? "А" : isB ? "Б" : String(idx);
       const mk = L.marker([pt.z, pt.x], {
@@ -1185,6 +1217,47 @@
         rebuildRoute();
       });
     });
+    if (!res || !R) return;
+    const segs = trimRouteSegs(res.segs, along);
+    const linePts = trimRoutePts(res.pts, along);
+    if (linePts.length >= 2) {
+      L.polyline(linePts.map((p) => [p.z, p.x]), { color: "#000", weight: 7, opacity: 0.55 }).addTo(routeLayer);
+    }
+    for (const seg of segs) {
+      L.polyline(seg.pts.map((p) => [p[1], p[0]]), {
+        color: R.CLS_COLOR[seg.cls] || "#38bdf8",
+        weight: seg.cls === 0 ? 3 : 4.5,
+        opacity: 0.95,
+        dashArray: seg.cls === 0 ? "6 6" : null,
+      }).addTo(routeLayer);
+    }
+  }
+  function updateRouteProgress() {
+    if (!routeRes || !gps.pos || !window.DZ_ROUTER) { updateTurnHint(); return; }
+    const loc = DZ_ROUTER.locateOnRoute(routeRes.pts, gps.pos[0], gps.pos[1]);
+    const along = loc && loc.off < 45 ? loc.along : 0;
+    if (Math.abs(along - routeAlong) >= 6 || (along === 0 && routeAlong !== 0)) {
+      routeAlong = along;
+      drawRouteGeometry(routeRes, along);
+      const R = DZ_ROUTER;
+      const left = Math.max(0, routeRes.dist - along);
+      const sum = $("#rt-summary");
+      if (sum && along > 0) {
+        sum.innerHTML =
+          `<b>${R.fmtDist(left)}</b> · 🚗 ${R.fmtTime(left / Math.max(1, routeRes.dist) * routeRes.eta.car)}` +
+          `<small>🏃 бег ${R.fmtTime(left / 5.5)} · 🚶 шаг ${R.fmtTime(left / 2.3)}</small>`;
+      }
+    }
+    renderRouteHud(routeRes, loc);
+    updateTurnHint();
+  }
+
+  function rebuildRoute() {
+    if (map && !map.hasLayer(routeLayer)) routeLayer.addTo(map);
+    routeAlong = 0;
+    const R = window.DZ_ROUTER;
+    if (!R || !routeState.pts.length) { routeRes = null; routeLayer.clearLayers(); $("#route-card").hidden = true; renderRouteHud(null); updateTurnHint(); return; }
+    R.saveRoute(D.key, routeState);
 
     $("#rt-car").classList.toggle("on", routeState.mode === "car");
     $("#rt-foot").classList.toggle("on", routeState.mode === "foot");
@@ -1195,6 +1268,7 @@
 
     if (routeState.pts.length < 2) {
       routeRes = null;
+      drawRouteGeometry(null, 0);
       $("#rt-summary").innerHTML = "Точка <b>А</b> выбрана.<small>ПКМ по карте → «Маршрут сюда»</small>";
       $("#rt-steps").innerHTML = "";
       $("#rt-steps").hidden = true;
@@ -1205,26 +1279,16 @@
     const res = R.findRoute(D.key, routeState.pts, routeState.mode, D.places);
     routeRes = res;
     if (!res) {
+      drawRouteGeometry(null, 0);
       $("#rt-summary").innerHTML = "Для этой карты дорожный граф не собран.";
       $("#rt-steps").innerHTML = "";
       renderRouteHud(null);
       updateTurnHint();
       return;
     }
+    drawRouteGeometry(res, 0);
     renderRouteHud(res);
     updateTurnHint();
-    // Рисуем подложку и цветные сегменты
-    const allLL = res.pts.map((p) => [p.z, p.x]);
-    L.polyline(allLL, { color: "#000", weight: 7, opacity: 0.55 }).addTo(routeLayer);
-    for (const seg of res.segs) {
-      const ll = seg.pts.map((p) => [p[1], p[0]]);
-      L.polyline(ll, {
-        color: R.CLS_COLOR[seg.cls] || "#38bdf8",
-        weight: seg.cls === 0 ? 3 : 4.5,
-        opacity: 0.95,
-        dashArray: seg.cls === 0 ? "6 6" : null,
-      }).addTo(routeLayer);
-    }
     $("#rt-summary").innerHTML =
       `<b>${R.fmtDist(res.dist)}</b> · 🚗 ${R.fmtTime(res.eta.car)}` +
       `<small>🏃 бег ${R.fmtTime(res.eta.run)} · 🚶 шаг ${R.fmtTime(res.eta.walk)}</small>`;
@@ -1235,6 +1299,7 @@
       row.addEventListener("click", () => map.panTo([mv.z, mv.x]));
       st.append(row);
     }
+    if (gps.on && gps.pos) updateRouteProgress();
   }
   $("#rt-car").addEventListener("click", () => { routeState.mode = "car"; rebuildRoute(); });
   $("#rt-foot").addEventListener("click", () => { routeState.mode = "foot"; rebuildRoute(); });
@@ -1576,7 +1641,11 @@
     }
     const ll = L.latLng(gps.disp[1], gps.disp[0]);
     if (gps.marker) gps.marker.setLatLng(ll);
-    if (gps.follow) map.setView(ll, map.getZoom(), { animate: false });
+    // Камеру двигаем не чаще ~25 раз в секунду: полный setView на каждом кадре тормозит карту.
+    if (gps.follow && ts - (gps.camTs || 0) >= 40) {
+      gps.camTs = ts;
+      map.setView(ll, map.getZoom(), { animate: false });
+    }
 
     const R = window.DZ_ROUTER;
     if (R && gps.course) {
@@ -1589,7 +1658,10 @@
       }
       if (gps.rot && typeof gps.course.shown === "number") setMapRotation(gps.course.shown);
     }
-    updateTurnHint();
+    if (ts - (gps.hintTs || 0) >= 200) {
+      gps.hintTs = ts;
+      updateTurnHint();
+    }
     gps.raf = requestAnimationFrame(gpsAnimate);
   }
 
@@ -1623,6 +1695,7 @@
         }
         if (!gps.raf) gps.raf = requestAnimationFrame(gpsAnimate);
         followRouteFromMe();
+        if (!routeState.fromMe) updateRouteProgress();
       }
     } catch {
       if (!gps.errShown) {

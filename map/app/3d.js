@@ -2039,7 +2039,7 @@ function followRouteFromMe3D() {
   const last = gps3D.routeAt, now = performance.now();
   const loc = route3DRes && window.DZ_ROUTER && DZ_ROUTER.locateOnRoute(route3DRes.pts, x, z);
   // Пока едем по линии, маршрут не пересчитываем: A* дорогой, а линия и так верная.
-  if (loc && loc.off < 35) { updateTurnHint3D(); return; }
+  if (loc && loc.off < 35) { updateRouteProgress3D(); return; }
   if (last && now - last.t < 2500) return;
   gps3D.routeAt = { x, z, t: now };
   route3D.pts[0] = { x, z };
@@ -2154,6 +2154,64 @@ function rebuildRoute3D() {
     $('rt-next').hidden = false;
   } else {
     $('rt-next').hidden = true;
+  }
+  route3DAlong = 0;
+  updateTurnHint3D();
+  if (gps3D.on && gps3D.pos) updateRouteProgress3D();
+}
+
+let route3DAlong = 0;
+function trimRoutePts3D(pts, along) {
+  if (!pts || pts.length < 2 || !(along > 0)) return pts || [];
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    if (acc + len >= along) {
+      const t = Math.max(0, Math.min(1, (along - acc) / len));
+      return [{ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, cls: b.cls }, ...pts.slice(i)];
+    }
+    acc += len;
+  }
+  return [pts[pts.length - 1]];
+}
+function updateRouteProgress3D() {
+  const R = window.DZ_ROUTER;
+  if (!route3DRes || !gps3D.pos || !R || !route3DGroup) { updateTurnHint3D(); return; }
+  const loc = R.locateOnRoute(route3DRes.pts, gps3D.pos[0], gps3D.pos[1]);
+  const along = loc && loc.off < 45 ? loc.along : 0;
+  if (Math.abs(along - route3DAlong) < 8 && !(along === 0 && route3DAlong !== 0)) {
+    updateTurnHint3D();
+    return;
+  }
+  route3DAlong = along;
+  const keep = [];
+  route3DGroup.traverse((obj) => { if (obj.isMesh) keep.push(obj); });
+  const next = new THREE.Group();
+  keep.forEach((mesh) => next.add(mesh));
+  const pts = trimRoutePts3D(route3DRes.pts, along);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(1, Math.ceil(d / 18));
+    const verts = [];
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+      verts.push(x, groundY(x, z) + 0.75, -z);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    const col = new THREE.Color(R.CLS_COLOR[b.cls] || '#38bdf8');
+    next.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: col, depthTest: true })));
+  }
+  scene.remove(route3DGroup);
+  route3DGroup = next;
+  scene.add(route3DGroup);
+  const left = Math.max(0, route3DRes.dist - along);
+  if (along > 0) {
+    $('rt-summary').innerHTML =
+      `<b>${R.fmtDist(left)}</b> · 🚗 ${R.fmtTime(left / Math.max(1, route3DRes.dist) * route3DRes.eta.car)}` +
+      `<small>🏃 бег ${R.fmtTime(left / 5.5)} · 🚶 шаг ${R.fmtTime(left / 2.3)}</small>`;
   }
   updateTurnHint3D();
 }
@@ -2689,6 +2747,7 @@ async function pollGps3D() {
       }
       if (!gps3D.disp) stepGps3D(0.016);
       followRouteFromMe3D();
+      if (!route3D.fromMe) updateRouteProgress3D();
     }
   } catch {
     if (!gps3D.errShown) {
