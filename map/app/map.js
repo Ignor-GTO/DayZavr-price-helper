@@ -1638,16 +1638,19 @@
     };
   }
 
+  let navPubAt = 0, navPubKey = "";
   function publishNav(turn, trip) {
     if (REMOTE) return;
-    if (!trip) {
-      fetch("/api/nav?set=1&on=0", { cache: "no-store" }).catch(() => {});
-      return;
-    }
-    let q = `set=1&on=1&left=${trip.left.toFixed(0)}&pct=${trip.pct.toFixed(1)}&car=${trip.car.toFixed(0)}&run=${trip.run.toFixed(0)}&walk=${trip.walk.toFixed(0)}&mode=${trip.mode}`;
-    q += turn
-      ? `&man=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || "")}`
-      : "&man=0&dist=0&ang=0";
+    const q = !trip
+      ? "set=1&on=0"
+      : `set=1&on=1&left=${trip.left.toFixed(0)}&pct=${trip.pct.toFixed(1)}&car=${trip.car.toFixed(0)}&run=${trip.run.toFixed(0)}&walk=${trip.walk.toFixed(0)}&mode=${trip.mode}`
+        + (turn
+          ? `&man=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || "")}`
+          : "&man=0&dist=0&ang=0");
+    const now = performance.now();
+    if (q === navPubKey && now - navPubAt < 200) return;
+    navPubKey = q;
+    navPubAt = now;
     fetch("/api/nav?" + q, { cache: "no-store" }).catch(() => {});
   }
 
@@ -1690,16 +1693,41 @@
 
   function followGps(ll) {
     const zoom = map.getZoom();
-    map.setView(ll, zoom, { animate: false });
-    const pane = map.getPane("mapPane");
-    const pos = pane && pane._leaflet_pos;
-    if (!pane || !pos) return;
     const size = map.getSize();
-    const projected = map.project(ll, zoom);
+    const pane = map.getPane("mapPane");
+    if (!pane || !pane._leaflet_pos) { map.setView(ll, zoom, { animate: false }); return; }
+    const projected = map.project(map._limitCenter(ll, zoom, map.options.maxBounds), zoom);
     const origin = map.getPixelOrigin();
+    const shift = () => [
+      size.x / 2 - (projected.x - origin.x + pane._leaflet_pos.x),
+      size.y / 2 - (projected.y - origin.y + pane._leaflet_pos.y),
+    ];
+    let [dx, dy] = shift();
+    if (Math.abs(dx) > size.x / 2 || Math.abs(dy) > size.y / 2) {
+      map.setView(ll, zoom, { animate: false });
+      gps.moveEndAt = performance.now();
+      gps.moveEndPx = 0;
+      return;
+    }
+    // setView на каждом кадре вызывал moveend, а по нему Leaflet заново создаёт все холсты карты.
+    // 60 раз в секунду это съедало память, и окно карты падало. Двигаем только саму панель.
+    const px = Math.trunc(dx), py = Math.trunc(dy);
+    if (px || py) {
+      map._rawPanBy(L.point(-px, -py));
+      map.fire("move");
+      saveHash();
+      gps.moveEndPx = (gps.moveEndPx || 0) + Math.hypot(px, py);
+      const now = performance.now();
+      // Холсты нарисованы с запасом по краям: полная перерисовка нужна изредка.
+      if (gps.moveEndPx > Math.min(size.x, size.y) * 0.12 || now - (gps.moveEndAt || 0) > 1000) {
+        gps.moveEndAt = now;
+        gps.moveEndPx = 0;
+        map.fire("moveend");
+      }
+      [dx, dy] = shift();
+    }
+    const pos = pane._leaflet_pos;
     // Leaflet двигает карту только на целый пиксель. Доля оставляет игрока в центре.
-    let dx = size.x / 2 - (projected.x - origin.x + pos.x);
-    let dy = size.y / 2 - (projected.y - origin.y + pos.y);
     dx = Math.max(-2, Math.min(2, dx));
     dy = Math.max(-2, Math.min(2, dy));
     pane.style.transform = `translate3d(${(pos.x + dx).toFixed(2)}px, ${(pos.y + dy).toFixed(2)}px, 0)`;

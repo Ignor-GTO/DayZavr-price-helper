@@ -2002,10 +2002,27 @@ function hideMenu() { $('ctx').classList.remove('on'); }
 let route3D = { pts: [], mode: 'car' };
 let route3DGroup = null, route3DRes = null;
 
+function disposeRoute3DObject(obj) {
+  if (obj.geometry) obj.geometry.dispose();
+  if (obj.material) {
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) if (m) m.dispose();
+  }
+}
+
+function disposeRoute3DGroup(group, keepMeshes = false) {
+  if (!group) return;
+  scene.remove(group);
+  group.traverse((obj) => {
+    if (keepMeshes && obj.isMesh) return;
+    disposeRoute3DObject(obj);
+  });
+}
+
 function clearRoute3D() {
   route3D.pts = [];
   route3DRes = null;
-  if (route3DGroup) { scene.remove(route3DGroup); route3DGroup = null; }
+  if (route3DGroup) { disposeRoute3DGroup(route3DGroup); route3DGroup = null; }
   $('route-card').hidden = true;
   updateTurnHint3D();
   if (window.DZ_ROUTER) DZ_ROUTER.saveRoute(KEY, null);
@@ -2083,7 +2100,7 @@ $('rt-points').onclick = (e) => {
   rebuildRoute3D();
 };
 function rebuildRoute3D() {
-  if (route3DGroup) { scene.remove(route3DGroup); route3DGroup = null; }
+  if (route3DGroup) { disposeRoute3DGroup(route3DGroup); route3DGroup = null; }
   const R = window.DZ_ROUTER;
   if (!R || !route3D.pts.length || !W || !STEP) { route3DRes = null; $('route-card').hidden = true; updateTurnHint3D(); return; }
   R.saveRoute(KEY, route3D);
@@ -2184,8 +2201,9 @@ function updateRouteProgress3D() {
     return;
   }
   route3DAlong = along;
+  const prev = route3DGroup;
   const keep = [];
-  route3DGroup.traverse((obj) => { if (obj.isMesh) keep.push(obj); });
+  prev.traverse((obj) => { if (obj.isMesh) keep.push(obj); });
   const next = new THREE.Group();
   keep.forEach((mesh) => next.add(mesh));
   const pts = trimRoutePts3D(route3DRes.pts, along);
@@ -2203,7 +2221,7 @@ function updateRouteProgress3D() {
     const col = new THREE.Color(R.CLS_COLOR[b.cls] || '#38bdf8');
     next.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: col, depthTest: true })));
   }
-  scene.remove(route3DGroup);
+  disposeRoute3DGroup(prev, true);
   route3DGroup = next;
   scene.add(route3DGroup);
   const left = Math.max(0, route3DRes.dist - along);
@@ -2643,16 +2661,19 @@ function routeTrip3D() {
   };
 }
 
+let navPubAt3D = 0, navPubKey3D = '';
 function publishNav3D(turn, trip) {
   if (REMOTE_3D) return;
-  if (!trip) {
-    fetch('/api/nav?set=1&on=0', { cache: 'no-store' }).catch(() => {});
-    return;
-  }
-  let q = `set=1&on=1&left=${trip.left.toFixed(0)}&pct=${trip.pct.toFixed(1)}&car=${trip.car.toFixed(0)}&run=${trip.run.toFixed(0)}&walk=${trip.walk.toFixed(0)}&mode=${trip.mode}`;
-  q += turn
-    ? `&man=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || '')}`
-    : '&man=0&dist=0&ang=0';
+  const q = !trip
+    ? 'set=1&on=0'
+    : `set=1&on=1&left=${trip.left.toFixed(0)}&pct=${trip.pct.toFixed(1)}&car=${trip.car.toFixed(0)}&run=${trip.run.toFixed(0)}&walk=${trip.walk.toFixed(0)}&mode=${trip.mode}`
+      + (turn
+        ? `&man=1&dist=${turn.dist.toFixed(1)}&ang=${Number(turn.ang || 0).toFixed(1)}&text=${encodeURIComponent(turn.text || '')}`
+        : '&man=0&dist=0&ang=0');
+  const now = performance.now();
+  if (q === navPubKey3D && now - navPubAt3D < 200) return;
+  navPubKey3D = q;
+  navPubAt3D = now;
   fetch('/api/nav?' + q, { cache: 'no-store' }).catch(() => {});
 }
 
@@ -2722,7 +2743,7 @@ function stepGps3D(dt) {
     markersDirty = true;
   }
   gps3D.pos = [x, z];
-  updateTurnHint3D();
+  if (performance.now() - navPubAt3D >= 200) updateTurnHint3D();
 }
 
 function ensureGpsBeacon3D() {

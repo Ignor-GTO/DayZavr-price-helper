@@ -174,51 +174,114 @@ def _window_sum(img: np.ndarray, th: int, tw: int) -> np.ndarray:
     return ii[th:, tw:] - ii[:-th, tw:] - ii[th:, :-tw] + ii[:-th, :-tw]
 
 
-def _ncc_map(img: np.ndarray, tmpl: np.ndarray) -> np.ndarray:
+def _fast_len(n: int) -> int:
+    """Ближайшая длина из множителей 2, 3 и 5: на ней FFT считается в разы быстрее."""
+    while True:
+        m = n
+        for k in (2, 3, 5):
+            while m % k == 0:
+                m //= k
+        if m == 1:
+            return n
+        n += 1
+
+
+_TMPL_FFT = {}
+
+
+class _Band:
+    """Полоса мини-карты. Её FFT считается один раз, а не заново для каждой цифры."""
+
+    def __init__(self, img: np.ndarray, templates):
+        self.img = img
+        self.shape = (
+            _fast_len(img.shape[0] + max(t.shape[0] for _, t in templates) - 1),
+            _fast_len(img.shape[1] + max(t.shape[1] for _, t in templates) - 1),
+        )
+        self.fft = np.fft.rfft2(img, s=self.shape)
+        self.sq = img * img
+        self.dev = {}
+
+    def match(self, tmpl: np.ndarray) -> np.ndarray:
+        img = self.img
+        th, tw = tmpl.shape
+        if img.shape[0] < th or img.shape[1] < tw:
+            return np.zeros((0, 0), np.float32)
+        key = (id(tmpl), self.shape)
+        cached = _TMPL_FFT.get(key)
+        if cached is None:
+            t = tmpl - float(tmpl.mean())
+            # сам шаблон храним рядом, чтобы его id не достался другому массиву
+            cached = (tmpl, float(np.sqrt((t * t).sum())), np.fft.rfft2(t[::-1, ::-1], s=self.shape))
+            if len(_TMPL_FFT) > 400:
+                _TMPL_FFT.clear()
+            _TMPL_FFT[key] = cached
+        _, tn, tf = cached
+        if tn < 1e-6:
+            return np.zeros((img.shape[0] - th + 1, img.shape[1] - tw + 1), np.float32)
+        corr = np.fft.irfft2(self.fft * tf, s=self.shape)[th - 1:img.shape[0], tw - 1:img.shape[1]]
+        dev = self.dev.get((th, tw))
+        if dev is None:
+            total = _window_sum(img, th, tw)
+            var = np.maximum(_window_sum(self.sq, th, tw) - total * total / (th * tw), 1e-4)
+            dev = self.dev[(th, tw)] = np.sqrt(var)
+        return (corr / (dev * tn)).astype(np.float32)
+
+
+def _digit_patch(feat: np.ndarray, cx: float, cy: float, tmpl: np.ndarray):
     th, tw = tmpl.shape
-    if img.shape[0] < th or img.shape[1] < tw:
-        return np.zeros((0, 0), np.float32)
-    t = tmpl - float(tmpl.mean())
-    tn = float(np.sqrt((t * t).sum()))
-    out_h = img.shape[0] - th + 1
-    out_w = img.shape[1] - tw + 1
-    if tn < 1e-6:
-        return np.zeros((out_h, out_w), np.float32)
-    fh = img.shape[0] + th - 1
-    fw = img.shape[1] + tw - 1
-    corr = np.fft.irfft2(
-        np.fft.rfft2(img, s=(fh, fw)) * np.fft.rfft2(t[::-1, ::-1], s=(fh, fw)),
-        s=(fh, fw),
-    )[th - 1:img.shape[0], tw - 1:img.shape[1]]
-    total = _window_sum(img, th, tw)
-    total2 = _window_sum(img * img, th, tw)
-    var = np.maximum(total2 - total * total / (th * tw), 1e-4)
-    return (corr / (np.sqrt(var) * tn)).astype(np.float32)
+    x = int(round(cx - tw / 2.0))
+    y = int(round(cy - th / 2.0))
+    if x < 0 or y < 0 or y + th > feat.shape[0] or x + tw > feat.shape[1]:
+        return None
+    return feat[y:y + th, x:x + tw]
 
 
-def _band_peaks(feat: np.ndarray, templates, thr: float = 0.74):
+def _looks_like_six(feat: np.ndarray, cx: float, cy: float, tmpl: np.ndarray) -> bool | None:
+    """У 6 слева внизу есть штрих чаши, у 5 этот угол пустой."""
+    patch = _digit_patch(feat, cx, cy, tmpl)
+    if patch is None or patch.size == 0:
+        return None
+    ink = patch > max(8.0, float(np.median(patch)) + 3.0)
+    h, w = ink.shape
+    left_lower = float(ink[h // 2:, :max(1, w // 3)].mean())
+    return left_lower >= 0.42
+
+
+def _band_peaks(feat: np.ndarray, templates, thr: float = 0.76):
     """Лучшее совпадение цифры в каждой точке полосы и локальные максимумы."""
     best = None
+    second = None
     digit = None
+    runner = None
     tws = None
     ths = None
+    tmpl_by_digit = {d: tmpl for d, tmpl in templates}
+    band = _Band(feat, templates)
     for d, tmpl in templates:
-        matched = _ncc_map(feat, tmpl)
+        matched = band.match(tmpl)
         if matched.size == 0:
             continue
         if best is None:
             best = np.full(matched.shape, -1.0, np.float32)
+            second = np.full(matched.shape, -1.0, np.float32)
             digit = np.full(matched.shape, -1, np.int16)
+            runner = np.full(matched.shape, -1, np.int16)
             tws = np.zeros(matched.shape, np.int16)
             ths = np.zeros(matched.shape, np.int16)
         h = min(best.shape[0], matched.shape[0])
         w = min(best.shape[1], matched.shape[1])
         view = matched[:h, :w]
         better = view > best[:h, :w]
+        second[:h, :w][better] = best[:h, :w][better]
+        runner[:h, :w][better] = digit[:h, :w][better]
         best[:h, :w][better] = view[better]
         digit[:h, :w][better] = d
         tws[:h, :w][better] = tmpl.shape[1]
         ths[:h, :w][better] = tmpl.shape[0]
+        mid = (~better) & (view > second[:h, :w])
+        second[:h, :w][mid] = view[mid]
+        runner[:h, :w][mid] = d
     if best is None:
         return []
     h, w = best.shape
@@ -234,12 +297,19 @@ def _band_peaks(feat: np.ndarray, templates, thr: float = 0.74):
         ys, xs_ = np.nonzero(local)
         for y, x in zip(ys.tolist(), xs_.tolist()):
             yy, xx = y + 1, x + 1
-            peaks.append((
-                xx + float(tws[yy, xx]) / 2.0,
-                yy + float(ths[yy, xx]) / 2.0,
-                int(digit[yy, xx]),
-                float(best[yy, xx]),
-            ))
+            cx = xx + float(tws[yy, xx]) / 2.0
+            cy = yy + float(ths[yy, xx]) / 2.0
+            d = int(digit[yy, xx])
+            score = float(best[yy, xx])
+            other = int(runner[yy, xx])
+            # 5 и 6 на мини-карте почти одинаково похожи: без проверки чаши 063 читается как 053.
+            if {d, other} == {5, 6} and score - float(second[yy, xx]) < 0.06:
+                six = _looks_like_six(feat, cx, cy, tmpl_by_digit.get(6, tmpl_by_digit.get(5)))
+                if six is True:
+                    d = 6
+                elif six is False:
+                    d = 5
+            peaks.append((cx, cy, d, score))
     peaks.sort(key=lambda p: p[3], reverse=True)
     kept = []
     for peak in peaks:
@@ -303,15 +373,29 @@ def _labels_at_scale(feat: np.ndarray, templates, scale: float):
     )
     found = []
     seen = set()
+    sides = []
     for ox, oy, band in bands:
         peaks = _band_peaks(band, templates)
         shifted = [(cx + ox, cy + oy, d, s) for cx, cy, d, s in peaks]
+        side = []
         for value, cx, cy in _assemble_labels(shifted, scale):
             key = (value, round(cx), round(cy))
             if key in seen:
                 continue
             seen.add(key)
             found.append((value, cx, cy))
+            side.append((value, cx, cy))
+        sides.append(side)
+    # Левый и правый столбик чистим отдельно: иначе 053 слева затирает верную 063 справа.
+    xs, ys = [], []
+    for side, kind in zip(sides, ("x", "x", "y", "y")):
+        cleaned = _clean_axis([(value, cx if kind == "x" else cy) for value, cx, cy in side])
+        if kind == "x":
+            xs.extend(cleaned)
+        else:
+            ys.extend(cleaned)
+    if xs or ys:
+        return _clean_axis(xs), _clean_axis(ys)
     return _split_axes(found, w, h)
 
 
@@ -343,7 +427,7 @@ def _clean_axis(pts):
     ordered = sorted(pts, key=lambda p: p[1])
     uniq = []
     for value, pos in ordered:
-        if uniq and abs(pos - uniq[-1][1]) < 12:
+        if uniq and abs(pos - uniq[-1][1]) < 12 and value == uniq[-1][0]:
             continue
         uniq.append((value, pos))
     if len(uniq) <= 1:
@@ -361,46 +445,96 @@ def _clean_axis(pts):
     return best if len(best) >= 2 else uniq[:1]
 
 
-def read_template_labels(im: Image.Image):
-    """Читает трёхзначные подписи сетки по краям мини-карты.
-    Возвращает (xs, ys): xs = [(значение, x центра)], ys = [(значение, y центра)]."""
-    feat = _minimap_feat(im)
-    # Сначала исходный размер цифр: высота выделенной области не всегда совпадает с масштабом шрифта.
-    xs, ys = _labels_at_scale(feat, _digit_templates(), 1.0)
-    if xs or ys:
-        return xs, ys
-    for scale in (0.85, 1.15, 1.30):
+DIGIT_SCALES = (1.0, 0.85, 1.15, 1.30)
+_SCALED = {}
+
+
+def _scaled_templates(scale: float):
+    if scale == 1.0:
+        return _digit_templates()
+    if scale not in _SCALED:
         scaled = []
         for digit, arr in _digit_templates():
             nh = max(8, int(round(arr.shape[0] * scale)))
             nw = max(4, int(round(arr.shape[1] * scale)))
             im_t = Image.fromarray(arr.astype(np.uint8)).resize((nw, nh), Image.BILINEAR)
             scaled.append((digit, np.asarray(im_t).astype(np.float32)))
-        xs, ys = _labels_at_scale(feat, scaled, scale)
+        _SCALED[scale] = scaled
+    return _SCALED[scale]
+
+
+class ScanPlan:
+    """Сколько искать на кадре. Обычно хватает одного прохода с масштабом, который уже подошёл.
+    Полный поиск (все масштабы и OCR) нужен редко: при запуске и когда подписи перестали читаться."""
+
+    WAIT = (1.0, 2.0, 4.0)
+
+    def __init__(self):
+        self.scale = DIGIT_SCALES[0]
+        self.deep = True         # на этом кадре искать всеми способами
+        self.next_deep = 0.0
+        self.fails = 0
+        self.used_ocr = False    # подписи этого кадра прочитал только OCR
+        self.keep_ocr = False    # OCR помог в прошлый раз, шаблоны не справляются
+
+    def begin(self, now: float):
+        self.used_ocr = False
+        self.deep = self.keep_ocr or now >= self.next_deep
+
+    def done(self, now: float, ok: bool):
+        if ok:
+            self.fails = 0
+            self.keep_ocr = self.used_ocr
+            self.next_deep = now
+        elif self.deep:
+            self.keep_ocr = False
+            self.next_deep = now + self.WAIT[min(self.fails, len(self.WAIT) - 1)]
+            self.fails += 1
+
+
+def read_template_labels(im: Image.Image, plan: ScanPlan | None = None):
+    """Читает трёхзначные подписи сетки по краям мини-карты.
+    Возвращает (xs, ys): xs = [(значение, x центра)], ys = [(значение, y центра)]."""
+    feat = _minimap_feat(im)
+    # Высота выделенной области не всегда совпадает с масштабом шрифта, поэтому масштаб подбираем.
+    first = plan.scale if plan else DIGIT_SCALES[0]
+    scales = [first]
+    if plan is None or plan.deep:
+        scales += [k for k in DIGIT_SCALES if k != first]
+    for scale in scales:
+        xs, ys = _labels_at_scale(feat, _scaled_templates(scale), scale)
         if xs or ys:
+            if plan and xs and ys:
+                plan.scale = scale
             return xs, ys
     return [], []
 
 
-async def parse_minimap(im: Image.Image, cached_cell_px: float | None, prev=None, center=None):
+async def parse_minimap(im: Image.Image, cached_cell_px: float | None, prev=None, center=None,
+                        plan: ScanPlan | None = None):
     w, h = im.size
-    xs, ys = read_template_labels(im)
-    if not xs or not ys:
+    xs, ys = read_template_labels(im, plan)
+    if (not xs or not ys) and (plan is None or plan.deep):
         bw = max(54, int(w * 0.22))
         bh = max(28, int(h * 0.11))
 
+        # OCR только по тем краям, которых не хватает.
         # Левую и правую полосы обрезаем по [bh .. h-bh], чтобы угловые X-цифры (043/044) не попадали в Y
-        top_f, bot_f, left_f, right_f = await asyncio.gather(
-            ocr_strip(im.crop((0, 0, w, bh))),
-            ocr_strip(im.crop((0, h - bh, w, h))),
-            ocr_strip(im.crop((0, bh, bw, h - bh))),
-            ocr_strip(im.crop((w - bw, bh, w, h - bh))),
-        )
-
-        if not xs:
+        need_x, need_y = not xs, not ys
+        if need_x:
+            top_f, bot_f = await asyncio.gather(
+                ocr_strip(im.crop((0, 0, w, bh))),
+                ocr_strip(im.crop((0, h - bh, w, h))),
+            )
             xs = _clean_axis([(v, x) for v, x, _ in top_f + bot_f])
-        if not ys:
+        if need_y:
+            left_f, right_f = await asyncio.gather(
+                ocr_strip(im.crop((0, bh, bw, h - bh))),
+                ocr_strip(im.crop((w - bw, bh, w, h - bh))),
+            )
             ys = _clean_axis([(v, y + bh) for v, _, y in left_f + right_f])
+        if plan and ((need_x and xs) or (need_y and ys)):
+            plan.used_ocr = True
 
     # Размер клетки берём из соседних подписей. Если масштаб мини-карты сменили,
     # новый размер принимаем только когда несколько промежутков согласны между собой.
@@ -631,6 +765,9 @@ async def tracker_loop(region: dict, interval: float):
     jump_buf = []  # кандидаты на прыжок: [(x, z)]
     prev_gray = None
     hist = []  # последние точки для скорости: [(t, x, z)]
+    plan = ScanPlan()
+    full_at = 0.0         # когда снова читать строку большой карты
+    lost_at = None        # с какого момента позиция не читается
 
     with mss.MSS() as sct:
         while True:
@@ -643,39 +780,34 @@ async def tracker_loop(region: dict, interval: float):
                 if found is not None:
                     player = found
                 marker = found is not None or has_minimap_marker(im, player)
-                x = z = None
-                cell = None
-                quality = 0
-                if marker or last_x is None:
-                    x, z, cell, quality = await parse_minimap(im, cached_cell, prev, player)
-                    x, z = accept_minimap_fix(x, z, quality, last_x, last_z)
-                    if cell:
-                        if cached_cell is None or abs(cell - cached_cell) > cached_cell * 0.15:
-                            cached_cell = cell
-                        else:
-                            cached_cell = cached_cell * 0.8 + cell * 0.2
-
-                # Значок на светлой мини-карте иногда не узнаётся. Пока сетка читается рядом
-                # с прошлой точкой, большую карту не трогаем: чужая строка OCR уводит метку.
-                if x is None and z is None and last_x is not None:
-                    mx, mz, cell, quality = await parse_minimap(im, cached_cell, prev, player)
-                    mx, mz = accept_minimap_fix(mx, mz, quality, last_x, last_z)
+                # Один разбор на кадр. Раньше неудачный кадр разбирался дважды с тем же результатом.
+                plan.begin(t0)
+                x, z, cell, quality = await parse_minimap(im, cached_cell, prev, player, plan)
+                x, z = accept_minimap_fix(x, z, quality, last_x, last_z)
+                # Значок на светлой мини-карте иногда не узнаётся. Тогда сетке верим,
+                # только если она читается рядом с прошлой точкой.
+                if x is not None and not marker and last_x is not None:
                     gap = max(0.2, t0 - last_t) if last_t else 0.35
-                    if mx is not None and math.hypot(mx - last_x, mz - last_z) <= MAX_SPEED * gap + 20.0:
-                        x, z = mx, mz
+                    if math.hypot(x - last_x, z - last_z) <= MAX_SPEED * gap + 20.0:
                         marker = True
-                        if cell:
-                            if cached_cell is None or abs(cell - cached_cell) > cached_cell * 0.15:
-                                cached_cell = cell
-                            else:
-                                cached_cell = cached_cell * 0.8 + cell * 0.2
+                    else:
+                        x = z = None
+                plan.done(t0, x is not None)
+                if cell and (x is not None or marker):
+                    if cached_cell is None or abs(cell - cached_cell) > cached_cell * 0.15:
+                        cached_cell = cell
+                    else:
+                        cached_cell = cached_cell * 0.8 + cell * 0.2
 
                 # Большая карта прячет мини-карту. Координаты берём из строки внизу экрана.
-                if x is None and z is None:
+                # Если строки там нет, проверяем реже.
+                if x is None and t0 >= full_at:
                     fx, fz = await parse_fullmap_coords(sct)
                     if fx is not None and fz is not None:
                         x, z = fx, fz
                         quality = 2
+                    else:
+                        full_at = t0 + 0.7
 
                 # Если цифры сетки пропали, карту всё ещё можно вести по сдвигу картинки.
                 if marker and (x is None or z is None) and last_x is not None and cached_cell and prev_gray is not None:
@@ -757,8 +889,12 @@ async def tracker_loop(region: dict, interval: float):
             except Exception as e:
                 with STATE_LOCK:
                     STATE["err"] = str(e)
-            dt = time.perf_counter() - t0
-            await asyncio.sleep(max(0.05, interval - dt))
+            now = time.perf_counter()
+            fresh = last_t == t0
+            lost_at = None if fresh else (lost_at or now)
+            # Мини-карты давно нет (меню, загрузка): опрашиваем вдвое реже.
+            pause = interval * 2 if lost_at and now - lost_at > 5.0 else interval
+            await asyncio.sleep(max(0.05, pause - (now - t0)))
 
 
 class GpsHandler(BaseHTTPRequestHandler):
