@@ -96,7 +96,7 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def download_update(exe_url: str, sha_url: str | None, progress=None) -> bool:
+def download_update(exe_url: str, sha_url: str | None, progress=None, ver: str = "") -> bool:
     dest = _pending()
     part = dest.with_suffix(dest.suffix + ".part")
     try:
@@ -124,7 +124,7 @@ def download_update(exe_url: str, sha_url: str | None, progress=None) -> bool:
                 part.unlink(missing_ok=True)
                 return False
         os.replace(part, dest)
-        _sha_file().write_text(digest, encoding="utf-8")
+        _sha_file().write_text(f"{digest} {ver}", encoding="utf-8")
         return True
     except (urllib.error.URLError, TimeoutError, OSError):
         try:
@@ -138,13 +138,23 @@ def pending_ready() -> bool:
     dest = _pending()
     if not dest.is_file() or dest.stat().st_size < 1_000_000:
         return False
-    sha = _sha_file()
-    if sha.is_file():
-        try:
-            return _sha256(dest) == sha.read_text(encoding="utf-8").strip().lower()
-        except OSError:
-            return False
-    return True
+    try:
+        digest, ver = (_sha_file().read_text(encoding="utf-8").split() + ["", ""])[:2]
+    except OSError:
+        digest = ver = ""
+    # Программу могли обновить вручную, а старый скачанный файл остался рядом.
+    # Без этой проверки он откатил бы её назад. Файл без версии скачала старая сборка.
+    if not newer(ver):
+        for path in (dest, _sha_file()):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return False
+    try:
+        return _sha256(dest) == digest.lower()
+    except OSError:
+        return False
 
 
 def _pid_alive(pid: int) -> bool:
@@ -508,7 +518,7 @@ def check_and_download(report=None, manual=False) -> str | None:
             say(f"Скачивается обновление {ver}: {done // (1024 * 1024)} МБ", None)
 
     say(f"Скачивается обновление {ver}: 0%", 0)
-    if download_update(exe_url, sha_url, progress) and pending_ready():
+    if download_update(exe_url, sha_url, progress, ver) and pending_ready():
         say(f"Обновление {ver} скачано. Оно установится при следующем запуске.", 100)
         return ver
     say("Обновление не скачалось. Попробую при следующем запуске.")

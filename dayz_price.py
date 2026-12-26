@@ -2543,6 +2543,10 @@ class App:
                 self.wake()
 
     def run(self):
+        if map_bridge:
+            # Сообщение об обновлении хранится в файле. Прошлый запуск мог оставить «скачано»,
+            # хотя новая версия уже установлена.
+            map_bridge.set_update("")
         self.start_tray()
         threading.Thread(target=self.sync_loop, daemon=True).start()
         threading.Thread(target=self.check_update, daemon=True).start()

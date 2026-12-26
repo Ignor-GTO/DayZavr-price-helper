@@ -718,19 +718,48 @@ MAX_SPEED = 45.0      # м/с — быстрее в DayZ не ездят (~160 �
 JUMP_CONFIRM = 2      # два согласных кадра достаточно, чтобы снова поймать позицию после карты
 
 
+_OCR_DIGITS = str.maketrans({"З": "3", "з": "3", "б": "6", "Б": "6", "О": "0", "о": "0", "O": "0", "o": "0"})
+
+
+def _fit_square(value: float, low: float) -> float | None:
+    """Подгоняет координату под квадрат [low .. low+100]. Тысячи берём из квадрата:
+    первую цифру OCR теряет чаще всего. Если не сходятся и сотни, чтению не верим."""
+    for k in range(int(WORLD_SIZE // 1000) + 1):
+        cand = value % 1000 + k * 1000
+        if low - 5.0 <= cand <= low + 105.0 and 0.0 <= cand <= WORLD_SIZE:
+            return cand
+    return None
+
+
 def parse_coord_line(txt: str) -> tuple[float | None, float | None]:
-    """Достаёт пару координат из строки большой карты. Без разделителя цифры не берём."""
-    text = (txt or "").replace("\n", " ")
-    text = text.replace("б", "6").replace("Б", "6").replace("о", "0").replace("О", "0")
-    m = re.search(r"(\d(?:\s*\d){2,4})\s*[·•.]\s*(\d(?:\s*\d){2,4})", text)
-    if not m and re.search(r"[ЯяI]", text):
-        m = re.search(r"(\d(?:\s*\d){3,4})\s+(\d(?:\s*\d){3,4})", text)
+    """Достаёт пару координат из строки большой карты «Я 3 735 · 8 956   кв. 37 · 064».
+    Квадрат справа — контрольная сумма: без него или при несовпадении координаты не берём.
+    Иначе «3 735», прочитанное как «З 735», ставило метку на X=735, за три километра от игрока."""
+    text = (txt or "").replace("\n", " ").translate(_OCR_DIGITS)
+    m = re.search(
+        r"(\d(?:\s*\d){0,4})\s*[·•.]\s*(\d(?:\s*\d){0,4})"
+        r"\s*(?:кв|KB|KV|кB)\s*\.?\s*(\d{1,3})\s*[·•.]?\s*(\d{3})(?!\d)",
+        text, re.IGNORECASE)
     if not m:
         return None, None
-    fx = float(re.sub(r"\s+", "", m.group(1)))
-    fz = float(re.sub(r"\s+", "", m.group(2)))
-    if 0.0 <= fx <= WORLD_SIZE and 0.0 <= fz <= WORLD_SIZE:
-        return fx, fz
+    fx, fz, qx, qy = (float(re.sub(r"\s+", "", g)) for g in m.groups())
+    x = _fit_square(fx, qx * 100.0)
+    z = _fit_square(fz, WORLD_SIZE - (qy + 1) * 100.0)
+    if x is None or z is None:
+        return None, None
+    return x, z
+
+
+async def read_fullmap_line(im: Image.Image) -> tuple[float | None, float | None]:
+    """Русский OCR путает 3 и З, английский — буквы. Второй способ нужен, только если первый не сошёлся."""
+    for lang, k in (("ru", 2), ("en", 2), ("ru", 1)):
+        up = im.resize((im.width * k, im.height * k), Image.Resampling.BICUBIC) if k > 1 else im
+        res = await winocr.recognize_pil(up, lang)
+        x, z = parse_coord_line(res.text or "")
+        if x is not None:
+            return x, z
+        if len(re.findall(r"\d{3}", res.text or "")) < 2:
+            break  # строки координат на экране нет, остальные способы её не найдут
     return None, None
 
 
@@ -746,17 +775,33 @@ async def parse_fullmap_coords(sct) -> tuple[float | None, float | None]:
         }
         raw = sct.grab(box)
         im = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-        up = im.resize((im.width * 2, im.height * 2), Image.Resampling.BICUBIC)
-        # На большой карте строка вида «Я 5 772 · 6 159». Запятая, точка и дефис
-        # ловят чужие цифры с низа экрана и уводят метку, в том числе в воду.
-        res = await winocr.recognize_pil(up, "ru")
-        return parse_coord_line(res.text or "")
+        return await read_fullmap_line(im)
     except Exception:
         return None, None
 
 
+def saved_cell(region: dict) -> float | None:
+    cell = region.get("cell")
+    return float(cell) if isinstance(cell, (int, float)) and 25.0 < cell < 300.0 else None
+
+
+def remember_cell(region: dict, cell: float) -> None:
+    """Масштаб мини-карты хранится рядом с её областью. В городе видна одна подпись на ось,
+    по ней размер клетки не узнать, и без него метка стояла бы на месте."""
+    old = saved_cell(region)
+    if old and abs(old - cell) < old * 0.02:
+        return
+    region["cell"] = round(cell, 1)
+    try:
+        cfg = json.loads(CFG_PATH.read_text(encoding="utf-8"))
+        cfg["cell"] = region["cell"]
+        CFG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 async def tracker_loop(region: dict, interval: float):
-    cached_cell = None
+    cached_cell = saved_cell(region)
     last_x = last_z = None
     hdg_x = hdg_z = None
     last_t = 0.0
@@ -783,6 +828,7 @@ async def tracker_loop(region: dict, interval: float):
                 # Один разбор на кадр. Раньше неудачный кадр разбирался дважды с тем же результатом.
                 plan.begin(t0)
                 x, z, cell, quality = await parse_minimap(im, cached_cell, prev, player, plan)
+                raw_x, raw_z = x, z
                 x, z = accept_minimap_fix(x, z, quality, last_x, last_z)
                 # Значок на светлой мини-карте иногда не узнаётся. Тогда сетке верим,
                 # только если она читается рядом с прошлой точкой.
@@ -798,6 +844,17 @@ async def tracker_loop(region: dict, interval: float):
                         cached_cell = cell
                     else:
                         cached_cell = cached_cell * 0.8 + cell * 0.2
+                    if x is not None and quality >= 2:
+                        remember_cell(region, cached_cell)
+
+                # В городе часто читается только одна ось. Она держит метку на месте,
+                # а вторую досчитаем по сдвигу картинки. Ошибка подписи — от 100 м, её отсекает порог.
+                part_x = part_z = None
+                if x is None and marker and last_x is not None:
+                    if raw_x is not None and abs(raw_x - last_x) <= 40.0:
+                        part_x = raw_x
+                    if raw_z is not None and abs(raw_z - last_z) <= 40.0:
+                        part_z = raw_z
 
                 # Большая карта прячет мини-карту. Координаты берём из строки внизу экрана.
                 # Если строки там нет, проверяем реже.
@@ -817,8 +874,8 @@ async def tracker_loop(region: dict, interval: float):
                         dz_m = -sh[1] / cached_cell * 100.0
                         step = MAX_SPEED * max(0.2, t0 - last_t) + 8.0
                         if abs(dx_m) < step and abs(dz_m) < step:
-                            if x is None: x = last_x + dx_m
-                            if z is None: z = last_z + dz_m
+                            if x is None: x = part_x if part_x is not None else last_x + dx_m
+                            if z is None: z = part_z if part_z is not None else last_z + dz_m
                 prev_gray = cur_gray if marker else None
 
                 if x is not None and z is not None:
