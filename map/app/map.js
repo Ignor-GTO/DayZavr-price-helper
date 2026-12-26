@@ -1681,7 +1681,7 @@
         icon: L.divIcon({ className: "peer-icon", html, iconSize: [96, 40], iconAnchor: [48, 20] }),
         interactive: off, zIndexOffset: off ? 1800 : 1900,
       }).addTo(peer.layer);
-      if (off) mk.bindTooltip("Игрок офлайн", { direction: "top", className: "peer-tip", opacity: 1 });
+      if (off) mk.bindTooltip(p.me ? "Ты офлайн" : "Игрок офлайн", { direction: "top", className: "peer-tip", opacity: 1 });
     }
   }
   function refreshPeerButton() {

@@ -1320,7 +1320,7 @@ function rebuildMarkers() {
       if (p.off) {
         const tip = document.createElement('div');
         tip.className = 'm-tip';
-        tip.textContent = 'Игрок офлайн';
+        tip.textContent = p.me ? 'Ты офлайн' : 'Игрок офлайн';
         el.appendChild(tip);
       }
       el.style.display = 'none';

@@ -69,9 +69,12 @@
       const next = [];
       const take = (list, off) => {
         for (const p of Array.isArray(list) ? list : []) {
-          if (!p || !p.n || p.n === me) continue;
+          if (!p || !p.n) continue;
           if (typeof p.x !== "number" || typeof p.z !== "number") continue;
-          next.push({ n: p.n, x: p.x, z: p.z, h: p.h, off: off });
+          // Свою живую точку рисует Live GPS. Когда игры нет, последняя
+          // позиция из таблицы всё равно нужна на карте.
+          if (p.n === me && pos) continue;
+          next.push({ n: p.n, x: p.x, z: p.z, h: p.h, off: off || p.n === me, me: p.n === me });
         }
       };
       take(d.players, false);
