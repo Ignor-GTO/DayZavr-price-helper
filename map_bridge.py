@@ -329,7 +329,7 @@ def focus_map() -> None:
     def _each(hwnd, _lparam):
         buf = ctypes.create_unicode_buffer(64)
         user32.GetWindowTextW(hwnd, buf, 64)
-        if buf.value == "DayZavr — карта" and user32.IsWindowVisible(hwnd):
+        if buf.value in ("DayzHelper — карта", "DayZavr — карта") and user32.IsWindowVisible(hwnd):
             found.append(hwnd)
             return False
         return True
@@ -402,7 +402,7 @@ def map_window_main() -> None:
         target = None
 
     api = _WinApi()
-    api._w = webview.create_window("DayZavr — карта", f"http://127.0.0.1:{PORT}/?v={int(time.time())}",
+    api._w = webview.create_window("DayzHelper — карта", f"http://127.0.0.1:{PORT}/?v={int(time.time())}",
                                   width=width, height=height, min_size=(900, 600),
                                   screen=target,
                                   frameless=True, easy_drag=False,

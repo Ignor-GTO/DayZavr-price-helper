@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>DayZ 3D</title>
+<title>DayzHelper — 3D</title>
 <style>
   :root {
     --bg: #0c0d10; --panel: #141519; --line: #343230; --ink: #f3efe8; --mute: #979490;
@@ -374,7 +374,14 @@
       <li><b>Правый клик</b> — меню: метка, линейка, координаты, 2D</li>
       <li><b>V</b> — 1-е / 3-е лицо в режиме прогулки</li>
       <li><b>Num 4</b> — скрыть/показать панель</li>
+      <li><b>Num 1</b> — Live GPS, <b>Num 2</b> — следить за игроком</li>
     </ul>
+    <h3>Live GPS и друзья</h3>
+    <p class="note">Live GPS читает мини-карту с экрана игры. Друзья видны, пока у них открыт DayzHelper и включён Live GPS. Пропавшая связь оставляет красную точку: «Игрок офлайн» или «Ты офлайн».</p>
+    <h3>Метки</h3>
+    <p class="note">Метки общие с 2D-картой. Свои можно отправить друзьям, чужие подписаны ником и не редактируются.</p>
+    <h3>Откуда данные</h3>
+    <p class="note">3D-мир собран из файлов игры и открывается без сети. Друзья, их метки и обновление программы идут через интернет.</p>
     <h3>Состояние</h3>
     <div id="status" class="hint">Загрузка...</div>
     <div id="speed" class="hint" style="margin-top:4px"></div>
@@ -443,6 +450,6 @@
 <script src="app/version.js?v=1"></script>
 <script src="app/marks_sync.js?v=3"></script>
 <script src="app/peers.js?v=3"></script>
-<script type="module" src="app/3d.js?v=17"></script>
+<script type="module" src="app/3d.js?v=18"></script>
 </body>
 </html>

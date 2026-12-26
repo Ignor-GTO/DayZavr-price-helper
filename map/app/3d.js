@@ -2443,7 +2443,7 @@ async function main() {
   for (let i = 0; i < q.length; i++) DEM[i] = W.dem.min + q[i] * k;
   CH = W.chunk; NCH = W.n; STEP = W.dem.step;
   MODELS.forEach((m, i) => { m.id = i; });
-  document.title = `DayZ 3D — ${W.title}`;
+  document.title = `DayzHelper 3D — ${W.title}`;
   $('title').innerHTML = `${W.title} <span>3D</span> <span class="ver" id="app-ver"></span>`;
   fetch('/api/version', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null).then((d) => {
     const el = $('app-ver');

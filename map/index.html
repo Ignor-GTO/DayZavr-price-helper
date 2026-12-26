@@ -2,14 +2,14 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>Карта DayZ — офлайн</title>
+<title>DayzHelper — карта</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="app/style.css?v=19">
 </head>
 <body>
 <div id="top-tabs">
-  <div class="tb-brand pywebview-drag-region"><span class="tb-ico">₽</span>DAYZAVR</div>
+  <div class="tb-brand pywebview-drag-region"><span class="tb-ico">₽</span>DayzHelper</div>
   <button class="tt on" data-view="map">🗺 Карта</button>
   <button class="tt" data-view="prices">💰 Цены товаров</button>
   <button class="tt" data-view="settings">⚙ Настройки</button>
@@ -77,7 +77,7 @@
 <div id="app">
   <aside id="side">
     <header>
-      <div class="brand">Карта DayZ <span>офлайн</span> <span class="ver" id="app-ver"></span></div>
+      <div class="brand">DayzHelper <span>карта</span> <span class="ver" id="app-ver"></span></div>
       <button id="hide-side" class="icon" title="Скрыть панель (Num 4)">⟨</button>
     </header>
 
@@ -156,17 +156,32 @@
       <h3>Управление</h3>
       <ul class="help">
         <li><b>Колесо</b> — масштаб, <b>левая кнопка</b> — двигать карту</li>
-        <li><b>Правый клик</b> — меню: метка, линейка, координаты</li>
+        <li><b>Правый клик</b> — меню: метка, линейка, координаты, маршрут</li>
         <li><kbd>R</kbd> — линейка: клики ставят точки, двойной клик или <kbd>Esc</kbd> — закончить</li>
         <li><kbd>M</kbd> — метка в центре экрана</li>
         <li><kbd>G</kbd> сетка, <kbd>T</kbd> тиры, <kbd>L</kbd> названия, <kbd>B</kbd> подложка</li>
         <li><kbd>Num 4</kbd> — скрыть/показать панель, <kbd>F</kbd> — во весь экран</li>
-        <li><kbd>/</kbd> — поиск</li>
+        <li><kbd>/</kbd> — поиск города, лута или координат</li>
       </ul>
+      <h3>Клавиши из игры</h3>
+      <ul class="help">
+        <li><kbd>Num 1</kbd> — Live GPS, <kbd>Num 2</kbd> — следить за игроком</li>
+        <li><kbd>Num 3</kbd> — карта по курсу, <kbd>Num 4</kbd> — панель</li>
+        <li><kbd>Num +</kbd> / <kbd>Num -</kbd> — приблизить и отдалить</li>
+      </ul>
+      <p class="note">Эти клавиши работают, пока открыт DayzHelper. Сменить их можно в меню цен, раздел «Клавиши».</p>
+      <h3>Live GPS</h3>
+      <p class="note">Кнопка <b>📡 Live GPS</b> читает мини-карту с экрана игры. В первый раз обведите мини-карту. «Следить» двигает карту за игроком, «Курс» поворачивает её по направлению движения.</p>
+      <h3>Маршрут</h3>
+      <p class="note">Правый клик по карте → «Маршрут сюда». Можно ехать по дорогам или идти пешком. Кнопка 📡 в карточке маршрута ставит старт на вашу позицию, пока включён Live GPS.</p>
+      <h3>Друзья и метки</h3>
+      <p class="note">Ник задаётся во вкладке «Настройки». Друзья видны на 2D- и 3D-карте, пока у них открыта программа и включён Live GPS. Если связь пропала, последняя точка остаётся красной с подписью «Игрок офлайн» или «Ты офлайн». Свои метки хранятся на этом компьютере. «Отправить мои метки» показывает их друзьям, чужие метки подписаны ником.</p>
+      <h3>Цены</h3>
+      <p class="note">Вкладка «Цены товаров» берёт общую таблицу. Без сети остаётся последняя скачанная копия.</p>
       <h3>Координаты</h3>
-      <p class="note">Внизу слева — координаты под курсором в метрах (X — на восток, Y — на север) и в формате онлайн-карт «067 023» (сотни метров). В поиск можно вписать любой из них.</p>
+      <p class="note">Внизу слева — координаты под курсором в метрах (X — на восток, Y — на север) и в формате «067 023» (сотни метров). В поиск можно вписать любой из них.</p>
       <h3>Откуда данные</h3>
-      <p class="note">Всё взято из файлов установленной игры: спутник, бумажная карта, названия, постройки с лутом, тиры, спавны событий и зон. Интернет не нужен. Пересобрать после обновления игры: <code>tools\build_map.py</code>.</p>
+      <p class="note">Сама карта, названия, лут, тиры, события и зоны собраны из файлов установленной игры и открываются без сети. Обмен с друзьями, их метки, цены из таблицы и обновление программы идут через интернет.</p>
     </section>
   </aside>
 

@@ -1,5 +1,5 @@
 """
-DayZavr — цена предмета по наведению или горячей клавише.
+DayzHelper — цена предмета по наведению или горячей клавише.
 
 F8  — распознать предмет под курсором (подсказка в инвентаре / у торговца)
 F9  — распознать надпись в центре экрана (предмет на земле)
@@ -1799,7 +1799,7 @@ class App:
         if map_bridge:
             map_bridge.start_server()
             map_bridge.open_map()
-        self.tray = pystray.Icon("DayZavrPrices", img, "DayZavr — цены и карта", pystray.Menu(
+        self.tray = pystray.Icon("DayZavrPrices", img, "DayzHelper — цены и карта", pystray.Menu(
             pystray.MenuItem("Настройки", lambda: self.q.put("menu"), default=True),
             pystray.MenuItem("Открыть карту (2D / 3D)", lambda: map_bridge and map_bridge.open_map()),
             pystray.MenuItem("Выбрать область мини-карты", lambda: map_bridge and threading.Thread(target=map_bridge.start_gps, kwargs={"reselect": True}, daemon=True).start()),
@@ -1810,7 +1810,7 @@ class App:
             time.sleep(0.6)
             try:
                 icon.notify(f"Программа работает. Панель появится в игре, меню — клавиша "
-                            f"{self.cfg['keys']['panel'][1]}", "DayZavr — цены и карта")
+                            f"{self.cfg['keys']['panel'][1]}", "DayzHelper — цены и карта")
             except Exception:
                 pass
         self.tray.run_detached(ready)
@@ -2185,7 +2185,7 @@ class App:
         self.update_win.set(text, pct)
         if "скачано" in text and self.tray:
             try:
-                self.tray.notify(text, "DayZavr — цены и карта")
+                self.tray.notify(text, "DayzHelper — цены и карта")
             except Exception:
                 pass
 
@@ -2233,7 +2233,7 @@ if __name__ == "__main__":
                 else:
                     user32.MessageBoxW(None, "Программа уже работает: значок у часов.\n"
                                              "Панель появится, когда вы вернётесь в игру.",
-                                       "DayZavr — цены", 0x40040)
+                                       "DayzHelper", 0x40040)
             else:
                 import updater
                 if updater.launch_pending():
@@ -2247,6 +2247,6 @@ if __name__ == "__main__":
         log(traceback.format_exc())
         try:
             import tkinter.messagebox as mb
-            mb.showerror("DayZavr — цены", "Ошибка запуска, подробности в log.txt")
+            mb.showerror("DayzHelper", "Ошибка запуска, подробности в log.txt")
         except Exception:
             pass

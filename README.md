@@ -1,6 +1,6 @@
-# DayZavr
+# DayzHelper
 
-Офлайн-помощник для DayZ: цены предметов, карта Черноруси и других карт, Live GPS по мини-карте.
+Помощник для DayZ: цены предметов, карта, Live GPS по мини-карте, метки и координаты друзей.
 
 Готовый файл появляется в [релизах](https://github.com/Ignor-GTO/DayZavr-price-helper/releases): `DayZavrPrices.exe`.
 

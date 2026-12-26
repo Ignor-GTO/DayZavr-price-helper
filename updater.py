@@ -181,7 +181,7 @@ class UpdateDialog:
         body = tk.Frame(self.win, bg="#161a1d", padx=22, pady=18)
         body.pack(fill="both", expand=True, padx=1, pady=1)
 
-        tk.Label(body, text="Обновление DayZavr", bg="#161a1d", fg="#f3efe8",
+        tk.Label(body, text="Обновление DayzHelper", bg="#161a1d", fg="#f3efe8",
                  font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x")
         self.label = tk.Label(body, text="", bg="#161a1d", fg="#d5dbe0",
                               font=("Segoe UI", 11), anchor="w", justify="left",
