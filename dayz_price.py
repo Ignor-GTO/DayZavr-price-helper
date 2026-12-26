@@ -25,6 +25,16 @@ from tkinter import filedialog
 import traceback
 from pathlib import Path
 
+# Установщик нельзя запускать после import map_bridge: карта открывает exe как ZIP,
+# и Windows тогда не даёт подменить файл программы.
+if len(sys.argv) >= 3 and sys.argv[1] in ("--finish-update", "--restart-after"):
+    import updater
+    if sys.argv[1] == "--finish-update":
+        updater.finish_update(int(sys.argv[2]))
+    else:
+        updater.relaunch_after(int(sys.argv[2]))
+    sys.exit(0)
+
 try:
     import map_bridge
 except Exception:
@@ -2235,13 +2245,7 @@ class App:
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) >= 3 and sys.argv[1] == "--finish-update":
-            import updater
-            updater.finish_update(int(sys.argv[2]))
-        elif len(sys.argv) >= 3 and sys.argv[1] == "--restart-after":
-            import updater
-            updater.relaunch_after(int(sys.argv[2]))
-        elif len(sys.argv) == 5 and sys.argv[1] == "--check":
+        if len(sys.argv) == 5 and sys.argv[1] == "--check":
             store.adopt_old_files()
             self_check(*sys.argv[2:])
         else:
@@ -2273,7 +2277,9 @@ if __name__ == "__main__":
             else:
                 import updater
                 if updater.launch_pending():
-                    sys.exit(0)
+                    if map_bridge:
+                        map_bridge.release_exe()
+                    os._exit(0)
                 show = kernel32.CreateEventW(None, False, False, "DayZavrPrices-show")
                 store.adopt_old_files()
                 app = App()

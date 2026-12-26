@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -302,57 +303,151 @@ def _install_window():
     return dialog
 
 
-def finish_update(pid: int) -> None:
-    """Дождаться выхода старой программы, подменить exe и запустить новую."""
-    dialog = _install_window()
+def _ps_quote(value) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
 
-    def say(text, pct=None):
-        if dialog is None:
-            return
-        dialog.set(text, pct)
 
-    exe = _exe()
-    new = _pending()
-    deadline = time.time() + 60
-    while _pid_alive(pid) and time.time() < deadline:
-        say("Устанавливается обновление…")
-        time.sleep(0.25)
-    if not new.is_file():
-        if dialog is not None:
-            dialog.close()
-        return
-    bak = exe.with_name(exe.name + ".old")
-    replaced = False
-    for _ in range(40):
-        say("Устанавливается обновление…")
+def _process_image(pid: int) -> str:
+    if pid <= 0:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(32768)
+        buf = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return ""
+        return buf.value
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _installer_pids(extra=()) -> list[int]:
+    """PID этой копии и родителя-распаковщика, если он тот же exe."""
+    pids = []
+    for pid in (*extra, os.getpid(), os.getppid()):
         try:
-            if bak.exists():
-                bak.unlink()
-            os.replace(exe, bak)
-            os.replace(new, exe)
-            replaced = True
+            pid = int(pid)
+        except (TypeError, ValueError):
+            continue
+        if pid > 0 and pid not in pids:
+            pids.append(pid)
+    exe = os.path.normcase(str(_exe()))
+    kept = []
+    for pid in pids:
+        if pid in extra or pid == os.getpid():
+            kept.append(pid)
+            continue
+        image = _process_image(pid)
+        if image and os.path.normcase(str(Path(image).resolve())) == exe:
+            kept.append(pid)
+    return kept
+
+
+def _write_install_script(pids: list[int]) -> Path:
+    """Скрипт ждёт выхода программы и только потом подменяет exe.
+
+    Сам DayZavrPrices.exe нельзя подменять изнутри: карта открывает его как ZIP,
+    а Windows не даёт переименовать файл, который процесс держит открытым.
+    """
+    exe = _exe()
+    script = Path(tempfile.gettempdir()) / f"DayZavrPrices-install-{os.getpid()}.ps1"
+    log = Path(tempfile.gettempdir()) / "DayZavrPrices-update.log"
+    pid_list = ", ".join(str(pid) for pid in pids) or "0"
+    body = f"""$ErrorActionPreference = 'Stop'
+$exe = {_ps_quote(exe)}
+$new = {_ps_quote(_pending())}
+$bak = {_ps_quote(exe.with_name(exe.name + '.old'))}
+$sha = {_ps_quote(_sha_file())}
+$log = {_ps_quote(log)}
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$form = New-Object System.Windows.Forms.Form
+$form.Text = 'DayzHelper'
+$form.FormBorderStyle = 'None'
+$form.StartPosition = 'CenterScreen'
+$form.TopMost = $true
+$form.Width = 420
+$form.Height = 88
+$form.BackColor = [System.Drawing.Color]::FromArgb(22, 26, 29)
+$label = New-Object System.Windows.Forms.Label
+$label.Dock = 'Fill'
+$label.TextAlign = 'MiddleCenter'
+$label.ForeColor = [System.Drawing.Color]::FromArgb(243, 239, 232)
+$label.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+$label.Text = 'Устанавливается обновление…'
+$form.Controls.Add($label)
+$form.Show()
+[System.Windows.Forms.Application]::DoEvents()
+foreach ($procId in @({pid_list})) {{
+    if ($procId -le 0) {{ continue }}
+    try {{ Wait-Process -Id $procId -Timeout 60 -ErrorAction SilentlyContinue }} catch {{ }}
+    [System.Windows.Forms.Application]::DoEvents()
+}}
+$ok = $false
+$deadline = (Get-Date).AddSeconds(60)
+while ((Get-Date) -lt $deadline) {{
+    [System.Windows.Forms.Application]::DoEvents()
+    try {{
+        if (-not (Test-Path -LiteralPath $new)) {{ throw 'missing update' }}
+        if (Test-Path -LiteralPath $bak) {{ Remove-Item -LiteralPath $bak -Force }}
+        Move-Item -LiteralPath $exe -Destination $bak -Force
+        try {{
+            Move-Item -LiteralPath $new -Destination $exe -Force
+            $ok = $true
             break
-        except OSError:
-            time.sleep(0.25)
-    if not replaced:
-        say("Не удалось установить обновление")
-        if dialog is not None:
-            dialog.win.after(4000, dialog.close)
-            dialog.win.mainloop()
-        return
-    try:
-        _sha_file().unlink(missing_ok=True)
-    except OSError:
-        pass
-    say("Обновление установлено, запускаю программу…", 100)
-    subprocess.Popen([str(exe)], close_fds=True, env=child_env())
-    try:
-        bak.unlink(missing_ok=True)
-    except OSError:
-        pass
-    if dialog is not None:
-        dialog.win.after(800, dialog.close)
-        dialog.win.mainloop()
+        }} catch {{
+            if ((-not (Test-Path -LiteralPath $exe)) -and (Test-Path -LiteralPath $bak)) {{
+                Move-Item -LiteralPath $bak -Destination $exe -Force
+            }}
+            throw
+        }}
+    }} catch {{
+        Start-Sleep -Milliseconds 400
+    }}
+}}
+if (-not $ok) {{
+    Add-Content -LiteralPath $log -Value ((Get-Date -Format 'HH:mm:ss') + ' replace failed') -Encoding UTF8
+    $form.Close()
+    [System.Windows.Forms.MessageBox]::Show('Не удалось установить обновление', 'DayzHelper') | Out-Null
+    exit 1
+}}
+Remove-Item -LiteralPath $sha -Force -ErrorAction SilentlyContinue
+$env:PYINSTALLER_RESET_ENVIRONMENT = '1'
+Start-Process -FilePath $exe
+Start-Sleep -Milliseconds 800
+Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
+$form.Close()
+"""
+    script.write_text(body, encoding="utf-8-sig")
+    return script
+
+
+def _spawn_installer(pids: list[int]) -> None:
+    script = _write_install_script(pids)
+    subprocess.Popen(
+        [
+            "powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
+            "-WindowStyle", "Hidden", "-File", str(script),
+        ],
+        close_fds=True,
+        creationflags=0x08000000,  # CREATE_NO_WINDOW
+        env=child_env(),
+    )
+
+
+def finish_update(pid: int) -> None:
+    """Передать подмену внешнему установщику и выйти, чтобы освободить exe."""
+    _spawn_installer(_installer_pids((pid,)))
+
+
+def release_and_install() -> None:
+    """Закрыть ZIP программы и запустить установщик, который дождётся выхода."""
+    _spawn_installer(_installer_pids())
 
 
 def relaunch_after(pid: int) -> None:
@@ -367,11 +462,7 @@ def launch_pending() -> bool:
     """Если обновление уже скачано, запустить подмену и выйти из текущей копии."""
     if not getattr(sys, "frozen", False) or not pending_ready():
         return False
-    subprocess.Popen(
-        [str(_exe()), "--finish-update", str(os.getpid())],
-        close_fds=True,
-        env=child_env(),
-    )
+    release_and_install()
     return True
 
 

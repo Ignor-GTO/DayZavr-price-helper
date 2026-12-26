@@ -508,6 +508,18 @@ def focus_map() -> None:
         time.sleep(0.1)
 
 
+def release_exe() -> None:
+    """Закрыть ZIP внутри exe, чтобы установщик мог подменить файл программы."""
+    zf = getattr(_ASSETS, "_zf", None)
+    if zf is None:
+        return
+    try:
+        zf.close()
+    except Exception:
+        pass
+    _ASSETS._zf = None
+
+
 def shutdown() -> None:
     """Закрывает окно карты и GPS при выходе из программы."""
     global _MAP_PROC
