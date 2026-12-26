@@ -419,6 +419,20 @@ def estimate_shift_px(prev_g: np.ndarray, cur_g: np.ndarray, orig_w: int, orig_h
     return ix * sx, iy * sy
 
 
+def accept_minimap_fix(x, z, quality, last_x, last_z):
+    """Одна подпись на ось ошибается минимум на 100 м. Такой скачок не принимаем.
+    Пока позиции ещё нет, для старта нужны хотя бы две согласные подписи."""
+    if x is None or z is None:
+        return None, None
+    if quality >= 2:
+        return x, z
+    if last_x is None or last_z is None:
+        return None, None
+    if math.hypot(x - last_x, z - last_z) <= 40.0:
+        return x, z
+    return None, None
+
+
 def consensus(vals, near):
     """Самая большая группа согласных значений (±25 м). При равенстве — ближайшая к прошлой позиции.
     Один неверно прочитанный ярлык (023 -> 028) уводит на 100+ м и в группу не попадает."""
@@ -450,9 +464,11 @@ async def parse_fullmap_coords(sct) -> tuple[float | None, float | None]:
         raw = sct.grab(box)
         im = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
         up = im.resize((im.width * 3, im.height * 3), Image.Resampling.BICUBIC)
-        res = await winocr.recognize_pil(up, "en")
+        # На большой карте строка вида «Я 5 772 · 6 159». Запятая, точка и дефис
+        # ловят чужие цифры с низа экрана и уводят метку, в том числе в воду.
+        res = await winocr.recognize_pil(up, "ru")
         txt = (res.text or "").replace("\n", " ")
-        m = re.search(r"(\d(?:\s*\d){2,4})\s*[·.,•\-]\s*(\d(?:\s*\d){2,4})", txt)
+        m = re.search(r"(\d(?:\s*\d){2,4})\s*[·•]\s*(\d(?:\s*\d){2,4})", txt)
         if not m:
             return None, None
         fx = float(re.sub(r"\s+", "", m.group(1)))
@@ -484,6 +500,7 @@ async def tracker_loop(region: dict, interval: float):
                 cur_gray = center_gray(im)
                 prev = (last_x, last_z) if last_x is not None else None
                 x, z, cell, quality = await parse_minimap(im, cached_cell, prev)
+                x, z = accept_minimap_fix(x, z, quality, last_x, last_z)
                 if cell:
                     cached_cell = cell if cached_cell is None else cached_cell * 0.8 + cell * 0.2
 
