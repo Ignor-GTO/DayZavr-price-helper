@@ -28,10 +28,11 @@
   .brand { font-size: 16px; font-weight: 700; letter-spacing: .3px; }
   .brand span { color: var(--acc); font-weight: 600; font-size: 12px; margin-left: 4px; }
   #app-ver {
-    position: fixed; right: 10px; bottom: 10px; z-index: 9;
-    background: #000a; padding: 5px 10px; border-radius: 6px;
-    color: var(--mute); font: 12px "Segoe UI", sans-serif; pointer-events: none;
+    position: fixed; left: 320px; bottom: 44px; z-index: 9;
+    background: #000c; padding: 5px 10px; border-radius: 6px;
+    color: #f3efe8; font: 600 13px "Segoe UI", sans-serif; pointer-events: none;
   }
+  #hud.collapsed ~ #app-ver { left: 10px; }
   .row { padding: 4px 12px; }
   .search3d { position: relative; }
   #goto-results { display: none; position: absolute; left: 12px; right: 12px; top: 40px; z-index: 20;
