@@ -5,7 +5,7 @@
 <title>Карта DayZ — офлайн</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=18">
+<link rel="stylesheet" href="app/style.css?v=19">
 </head>
 <body>
 <div id="top-tabs">
@@ -173,7 +173,6 @@
   <main id="map-wrap">
     <button id="show-side" class="icon" title="Показать панель (Tab или Num 4)">⟩</button>
     <div id="map"></div>
-    <div id="peer-live" hidden></div>
     <div id="update-live" hidden></div>
     <div id="route-hud" hidden></div>
     <div id="turn-hint" hidden>
@@ -185,7 +184,10 @@
     </div>
     <div id="ruler-x" class="ruler-x"></div>
     <div id="ruler-y" class="ruler-y"></div>
-    <div id="coords"></div>
+    <div id="map-foot">
+      <div id="peer-live" hidden></div>
+      <div id="coords"></div>
+    </div>
     <div id="measure-info"></div>
     <div id="route-card" hidden>
       <div class="rt-head">
