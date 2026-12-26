@@ -2444,10 +2444,10 @@ async function main() {
   CH = W.chunk; NCH = W.n; STEP = W.dem.step;
   MODELS.forEach((m, i) => { m.id = i; });
   document.title = `DayzHelper 3D — ${W.title}`;
-  $('title').innerHTML = `${W.title} <span>3D</span> <span class="ver" id="app-ver"></span>`;
+  $('title').innerHTML = `${W.title} <span>3D</span>`;
   fetch('/api/version', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null).then((d) => {
     const el = $('app-ver');
-    if (el && d && d.version) el.textContent = d.version;
+    if (el && d && d.version) el.textContent = 'Версия: ' + d.version;
   }).catch(() => {});
   setLoad(32, 'Построение рельефа...');
   buildTerrainIndex();
