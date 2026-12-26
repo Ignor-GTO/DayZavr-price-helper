@@ -1512,6 +1512,10 @@ function initFilters() {
       startRuler3D(x, z);
     }
   };
+  $('mark-send').onclick = () => {
+    if (!window.DZMarks) return;
+    DZMarks.publishMine().then((n) => toast(n ? `В таблицу отправлено меток: ${n}` : 'Своих меток пока нет')).catch((err) => toast('Метки не отправлены: ' + err.message));
+  };
   $('mark-clear').onclick = () => {
     let list = [];
     try { list = JSON.parse(localStorage.getItem('dzmap.marks.' + KEY) || '[]'); } catch {}

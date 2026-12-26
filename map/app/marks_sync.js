@@ -45,7 +45,7 @@
     try {
       const d = await call({ mk: "1" });
       if (Array.isArray(d.marks)) accept(d.marks, key);
-      else accept([], key);
+      else throw new Error("таблица ещё не принимает метки");
     } finally {
       busy = false;
     }
@@ -66,26 +66,63 @@
       cl: String(m.color || "").slice(0, 16),
       mk: "1",
     });
-    if (Array.isArray(d.marks)) accept(d.marks, key);
+    if (!Array.isArray(d.marks)) throw new Error("таблица ещё не принимает метки");
+    accept(d.marks, key);
   }
 
   async function remove(key, id) {
     if (!sharing() || !id) return;
     const d = await call({ md: "1", n: me(), id: String(id).slice(0, 24), map: key, mk: "1" });
-    if (Array.isArray(d.marks)) accept(d.marks, key);
+    if (!Array.isArray(d.marks)) throw new Error("таблица ещё не принимает метки");
+    accept(d.marks, key);
   }
 
   async function clear(key) {
     if (!sharing()) return;
     const d = await call({ mw: "1", n: me(), map: key, mk: "1" });
-    if (Array.isArray(d.marks)) accept(d.marks, key);
+    if (!Array.isArray(d.marks)) throw new Error("таблица ещё не принимает метки");
+    accept(d.marks, key);
   }
 
   async function publishAll(key, marks) {
-    if (!sharing() || !Array.isArray(marks)) return;
+    if (!sharing() || !Array.isArray(marks)) return 0;
+    let n = 0;
     for (const m of marks) {
-      if (m && m.id) await publish(key, m);
+      if (m && m.id) { await publish(key, m); n++; }
     }
+    return n;
+  }
+
+  function storedMaps() {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || "";
+      if (k.indexOf("dzmap.marks.") === 0) keys.push(k.slice("dzmap.marks.".length));
+    }
+    return keys;
+  }
+
+  async function publishMine() {
+    const name = (localStorage.getItem("dzmap.name") || "").trim();
+    if (!name) throw new Error("сначала задай ник");
+    localStorage.setItem("dzmap.peer_on", "1");
+    let n = 0;
+    for (const key of storedMaps()) {
+      let list = [];
+      try { list = JSON.parse(localStorage.getItem("dzmap.marks." + key) || "[]"); }
+      catch { list = []; }
+      let changed = false;
+      for (const m of list) {
+        if (m && !m.id) {
+          m.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+          changed = true;
+        }
+      }
+      if (changed) localStorage.setItem("dzmap.marks." + key, JSON.stringify(list));
+      n += await publishAll(key, list);
+    }
+    if (mapKey) start(mapKey);
+    return n;
   }
 
   function start(key) {
@@ -101,5 +138,5 @@
     timer = setInterval(tick, 8000);
   }
 
-  window.DZMarks = { shared, onChange(fn) { listeners.push(fn); }, pull, publish, remove, clear, publishAll, start };
+  window.DZMarks = { shared, onChange(fn) { listeners.push(fn); }, pull, publish, remove, clear, publishAll, publishMine, start };
 })();

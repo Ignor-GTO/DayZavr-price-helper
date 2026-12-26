@@ -11,6 +11,7 @@ CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&
 WORDS_TAB = "20261223"  # вкладка «Исключения»
 WORDS_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&gid={WORDS_TAB}"
 SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/edit#gid={SHEET_TAB}"
+SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwajvOF4DD0xLyCGlLMEnQVvjFVxOGPWPcY7LuW316L7VkFJMLo6hO2iz7127U3Km2R8w/exec"
 
 # колонки ищутся по началу заголовка, поэтому их можно переставлять
 COLUMNS = {"name": "назв", "sell": "прод", "trader": "торг", "size": "разм",
@@ -84,3 +85,31 @@ def download(url=CSV_URL):
         if e.code in (401, 403, 404):
             raise PermissionError("нет доступа") from e
         raise
+
+
+def download_script(kind):
+    """Взять CSV вкладки через Apps Script. Пустой ответ — скрипт ещё старый."""
+    import json
+    req = urllib.request.Request(SCRIPT_URL + "?" + kind + "=1", headers={"Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    text = data.get("csv") if isinstance(data, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("скрипт не отдал таблицу")
+    return text
+
+
+def download_prices():
+    """Цены через Apps Script. Пока скрипт не обновлён — прежнее чтение таблицы."""
+    try:
+        return download_script("prices")
+    except Exception:
+        return download(CSV_URL)
+
+
+def download_words():
+    """Исключения через Apps Script. Пока скрипт не обновлён — прежнее чтение таблицы."""
+    try:
+        return download_script("words")
+    except Exception:
+        return download(WORDS_URL)

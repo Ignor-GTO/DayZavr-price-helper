@@ -3,6 +3,11 @@
 // Доступ веб-приложения: «Все».
 
 function doGet(e) {
+  const p = (e && e.parameter) || {};
+  // Цены и исключения читаются без общей блокировки, чтобы не задерживать обмен координатами.
+  if (p.prices === '1') return json_({ csv: sheetCsv_(797701535) });
+  if (p.words === '1') return json_({ csv: sheetCsv_(20261223) });
+
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -10,6 +15,29 @@ function doGet(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function json_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function sheetCsv_(gid) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheets = ss.getSheets();
+  let sh = null;
+  for (let i = 0; i < sheets.length; i++) {
+    if (sheets[i].getSheetId() === gid) { sh = sheets[i]; break; }
+  }
+  if (!sh) return '';
+  const rows = sh.getDataRange().getDisplayValues();
+  return rows.map(function (line) {
+    return line.map(function (cell) {
+      const s = String(cell == null ? '' : cell);
+      return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }).join(',');
+  }).join('\n');
 }
 
 function handle_(e) {
@@ -46,9 +74,7 @@ function handle_(e) {
   if (p.md === '1' && owner && p.id) deleteMark_(marksSh, owner, String(p.id));
   if (p.mw === '1' && owner && p.map) wipeMarks_(marksSh, owner, String(p.map).slice(0, 24));
 
-  return ContentService
-    .createTextOutput(JSON.stringify({ players: players, marks: readMarks_(marksSh) }))
-    .setMimeType(ContentService.MimeType.JSON);
+  return json_({ players: players, marks: readMarks_(marksSh) });
 }
 
 function marksSheet_(ss) {

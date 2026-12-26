@@ -1355,6 +1355,10 @@
     $("#mark-center").addEventListener("click", () => { const c = map.getCenter(); addMark(c.lng, c.lat); });
     $("#ruler-btn").addEventListener("click", () => (ruler.on || ruler.pts.length ? resetRuler() : startRuler()));
     $("#mark-export").addEventListener("click", exportMarks);
+    $("#mark-send")?.addEventListener("click", () => {
+      if (!window.DZMarks) return;
+      DZMarks.publishMine().then((n) => toast(n ? `В таблицу отправлено меток: ${n}` : "Своих меток пока нет")).catch((err) => toast("Метки не отправлены: " + err.message));
+    });
     $("#mark-import").addEventListener("change", importMarks);
     $("#mark-clear").addEventListener("click", () => {
       if (marks.length && confirm(`Удалить все метки на карте ${D.title} (${marks.length})?`)) {

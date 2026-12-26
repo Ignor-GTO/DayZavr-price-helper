@@ -788,7 +788,7 @@ def load_prices(use_shared=True):
 def fetch_shared(current):
     """Скачать общую таблицу. Возвращает (строки или None, сообщение, всё ли хорошо)."""
     try:
-        rows, bad = shared.parse(shared.download())
+        rows, bad = shared.parse(shared.download_prices())
     except PermissionError:
         return None, "Нет доступа к общей таблице: в ней нужно включить просмотр по ссылке", False
     except ValueError as e:
@@ -811,7 +811,7 @@ def fetch_shared(current):
 def fetch_words():
     """Слова-исключения из общей таблицы. None — не получилось, остаются прежние."""
     try:
-        return shared.parse_words(shared.download(shared.WORDS_URL))
+        return shared.parse_words(shared.download_words())
     except Exception as e:
         log(f"words: {e}")
         return None

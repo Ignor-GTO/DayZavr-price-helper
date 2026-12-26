@@ -145,10 +145,11 @@
       <div id="mark-list" class="marks"></div>
       <div class="quick">
         <button id="mark-export">Сохранить в файл</button>
+        <button id="mark-send">Отправить мои метки</button>
         <label class="btn">Загрузить<input type="file" id="mark-import" accept=".json,application/json" hidden></label>
         <button id="mark-clear" class="danger">Удалить все</button>
       </div>
-      <p class="note">Свои метки хранятся отдельно для каждой карты. При включённом обмене они публикуются во вкладку <code>Метки</code>, а чужие метки видны с ником владельца. Правый клик по карте — поставить метку, начать измерение, скопировать координаты.</p>
+      <p class="note">Свои метки хранятся отдельно для каждой карты. Кнопка «Отправить мои метки» записывает уже поставленные метки всех карт во вкладку <code>Метки</code>. Чужие метки видны с ником владельца. Правый клик по карте — поставить метку, начать измерение, скопировать координаты.</p>
     </section>
 
     <section id="tab-help" class="tab">
@@ -269,8 +270,8 @@
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
 </script>
-<script src="app/marks_sync.js?v=2" defer></script>
+<script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=1" defer></script>
-<script src="app/map.js?v=15" defer></script>
+<script src="app/map.js?v=16" defer></script>
 </body>
 </html>
