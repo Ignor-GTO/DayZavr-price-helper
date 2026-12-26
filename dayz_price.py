@@ -187,7 +187,11 @@ def make_overlay(win, through=True, quiet=None):
 def is_ours(h):
     pid = ctypes.c_ulong()
     user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-    return pid.value == os.getpid()
+    if pid.value == os.getpid():
+        return True
+    # Окно карты — отдельный процесс того же EXE. Иначе панель из трея
+    # закрывается через секунду, как только фокус оказывается на карте.
+    return bool(map_bridge and map_bridge.owns_pid(pid.value))
 
 
 class _MOUSE(ctypes.Structure):
@@ -994,6 +998,8 @@ class App:
         self.drag = None
         self.swallow = self.movable = False
         self.tray = None
+        self.hold_menu = False
+        self.show_event = None
 
         self.held = set()        # зажатые клавиши: автоповтор не считается нажатием
         self.capture = None      # какую клавишу сейчас назначают
@@ -1797,7 +1803,7 @@ class App:
             pystray.MenuItem("Настройки", lambda: self.q.put("menu"), default=True),
             pystray.MenuItem("Открыть карту (2D / 3D)", lambda: map_bridge and map_bridge.open_map()),
             pystray.MenuItem("Выбрать область мини-карты", lambda: map_bridge and threading.Thread(target=map_bridge.start_gps, kwargs={"reselect": True}, daemon=True).start()),
-            pystray.MenuItem("Выключить", lambda: self.q.put("quit"))))
+            pystray.MenuItem("Выключить", lambda: self.quit())))
 
         def ready(icon):
             icon.visible = True
@@ -1846,7 +1852,7 @@ class App:
                 self.game, self.game_hwnd = rect, front
             elif not (self.interactive and front and is_ours(front)):
                 self.game = None
-            if self.interactive and not self.dialog and not rect and front \
+            if self.interactive and not self.dialog and not self.hold_menu and not rect and front \
                     and not is_ours(front) and time.time() - self.opened_at > 1:
                 self.set_interactive(False)  # переключились в другую программу
             if (not self.allowed() and self.win.winfo_viewable()
@@ -1919,13 +1925,17 @@ class App:
                     if self.dialog:
                         pass  # клавиша нажата в окне выбора файла
                     elif self.interactive:
+                        self.hold_menu = False
                         self.set_interactive(False)
                     elif game_rect():
                         self.set_interactive(True)
                 elif cmd == "menu":
+                    self.hold_menu = True
                     if not self.interactive:
                         self.set_interactive(True)
                         self.set_tab("settings")
+                    else:
+                        self.show_panel()
                 elif cmd in ("map_gps", "map_follow", "map_rot", "map_side", "map_zin", "map_zout"):
                     if map_bridge:
                         map_bridge.push_cmd(cmd)
@@ -1940,6 +1950,8 @@ class App:
                     self.start("key" if cmd == "cursor" else cmd)
         except queue.Empty:
             pass
+        except Exception:
+            log(traceback.format_exc())
         self.root.after(20, self.poll)
 
     def start(self, mode, hide=True):
@@ -2131,21 +2143,27 @@ class App:
                 map_bridge.shutdown()
             except Exception:
                 pass
-        if self.tray:
-            self.tray.stop()
-        try:
-            keyboard.unhook_all()
-        except Exception:
-            pass
-        try:
-            self.root.destroy()
-        finally:
-            os._exit(0)  # гарантированно завершаем все потоки и дочерние окна
+        os._exit(0)  # трей и Tk не должны удерживать процесс после «Выключить»
+
+    def wake(self):
+        """Повторный запуск EXE: вернуть карту и настройки уже работающей копии."""
+        if map_bridge:
+            threading.Thread(target=map_bridge.focus_map, daemon=True).start()
+        self.q.put("menu")
+
+    def watch_show(self):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint
+        while self.show_event:
+            if kernel32.WaitForSingleObject(self.show_event, 0xFFFFFFFF) == 0:
+                self.wake()
 
     def run(self):
         self.start_tray()
         threading.Thread(target=self.sync_loop, daemon=True).start()
         threading.Thread(target=self.check_update, daemon=True).start()
+        threading.Thread(target=self.watch_show, daemon=True).start()
         self.root.mainloop()
 
     def show_update(self, text, pct=None):
@@ -2213,19 +2231,40 @@ if __name__ == "__main__":
             store.adopt_old_files()
             self_check(*sys.argv[2:])
         else:
-            import updater
-            if updater.launch_pending():
-                sys.exit(0)
             # окна у программы нет, второй запуск легко не заметить
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateMutexW.restype = ctypes.c_void_p
+            kernel32.CreateEventW.restype = ctypes.c_void_p
+            kernel32.OpenEventW.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.c_wchar_p]
+            kernel32.OpenEventW.restype = ctypes.c_void_p
+            kernel32.SetEvent.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
             mutex = kernel32.CreateMutexW(None, False, "DayZavrPrices-one")
             if ctypes.get_last_error() == 183:
-                user32.MessageBoxW(None, "Программа уже работает: значок у часов.\n"
-                                         "Панель появится, когда вы вернётесь в игру.",
-                                   "DayZavr — цены", 0x40040)
+                # Новая копия слушает DayZavrPrices-show и сама открывает карту.
+                # Старая сборка событие не создаёт — тогда остаётся прежнее окно.
+                show = None
+                for _ in range(20):
+                    show = kernel32.OpenEventW(0x0002, False, "DayZavrPrices-show")
+                    if show:
+                        break
+                    time.sleep(0.05)
+                if show:
+                    kernel32.SetEvent(show)
+                    kernel32.CloseHandle(show)
+                else:
+                    user32.MessageBoxW(None, "Программа уже работает: значок у часов.\n"
+                                             "Панель появится, когда вы вернётесь в игру.",
+                                       "DayZavr — цены", 0x40040)
             else:
+                import updater
+                if updater.launch_pending():
+                    sys.exit(0)
+                show = kernel32.CreateEventW(None, False, False, "DayZavrPrices-show")
                 store.adopt_old_files()
-                App().run()
+                app = App()
+                app.show_event = show
+                app.run()
     except Exception:
         log(traceback.format_exc())
         try:

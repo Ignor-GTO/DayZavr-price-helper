@@ -212,6 +212,70 @@ def start_server() -> bool:
 _MAP_PROC = None
 
 
+def owns_pid(pid: int) -> bool:
+    """Окно карты запущено этим процессом, в том числе дочерний процесс сборщика EXE."""
+    if not pid or _MAP_PROC is None or _MAP_PROC.poll() is not None:
+        return False
+    if pid == _MAP_PROC.pid:
+        return True
+    return pid in _descendant_pids(_MAP_PROC.pid)
+
+
+def _descendant_pids(root_pid: int) -> set[int]:
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    snap = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return set()
+    entry = PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+    parent_of = {}
+    try:
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            parent_of[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snap)
+    found = set()
+    changed = True
+    while changed:
+        changed = False
+        for pid, parent in parent_of.items():
+            if pid not in found and (parent == root_pid or parent in found):
+                found.add(pid)
+                changed = True
+    return found
+
+
+def _kill_tree(pid: int) -> None:
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    for child in list(_descendant_pids(pid)) + [pid]:
+        handle = kernel32.OpenProcess(0x0001, False, child)  # PROCESS_TERMINATE
+        if handle:
+            kernel32.TerminateProcess(handle, 0)
+            kernel32.CloseHandle(handle)
+
+
 def open_map() -> None:
     """Открывает карту отдельным окном приложения (WebView2); при ошибке — в браузере."""
     global _MAP_PROC
@@ -230,15 +294,46 @@ def open_map() -> None:
         webbrowser.open(f"http://127.0.0.1:{PORT}/")
 
 
+def focus_map() -> None:
+    """Повторный запуск: открыть карту или вывести уже открытое окно вперёд."""
+    import ctypes
+    from ctypes import wintypes
+
+    open_map()
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _each(hwnd, _lparam):
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetWindowTextW(hwnd, buf, 64)
+        if buf.value == "DayZavr — карта" and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+            return False
+        return True
+
+    for _ in range(40):
+        found.clear()
+        user32.EnumWindows(_each, 0)
+        if found:
+            user32.ShowWindow(found[0], 9)  # SW_RESTORE
+            user32.SetForegroundWindow(found[0])
+            return
+        time.sleep(0.1)
+
+
 def shutdown() -> None:
     """Закрывает окно карты и GPS при выходе из программы."""
     global _MAP_PROC
     stop_gps()
     if _MAP_PROC is not None and _MAP_PROC.poll() is None:
         try:
-            _MAP_PROC.terminate()
+            _kill_tree(_MAP_PROC.pid)
         except Exception:
-            pass
+            try:
+                _MAP_PROC.terminate()
+            except Exception:
+                pass
     _MAP_PROC = None
 
 
