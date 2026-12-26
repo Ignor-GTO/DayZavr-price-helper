@@ -998,6 +998,8 @@ class App:
         self.drag = None
         self.swallow = self.movable = False
         self.tray = None
+        self.update_busy = False
+        self.update_lock = threading.Lock()
         self.hold_menu = False
         self.show_event = None
 
@@ -1803,6 +1805,7 @@ class App:
             pystray.MenuItem("Настройки", lambda: self.q.put("menu"), default=True),
             pystray.MenuItem("Открыть карту (2D / 3D)", lambda: map_bridge and map_bridge.open_map()),
             pystray.MenuItem("Выбрать область мини-карты", lambda: map_bridge and threading.Thread(target=map_bridge.start_gps, kwargs={"reselect": True}, daemon=True).start()),
+            pystray.MenuItem("Проверить обновления", lambda: self.q.put("check_update")),
             pystray.MenuItem("Выключить", lambda: self.quit())))
 
         def ready(icon):
@@ -1939,6 +1942,8 @@ class App:
                 elif cmd in ("map_gps", "map_follow", "map_rot", "map_side", "map_zin", "map_zout"):
                     if map_bridge:
                         map_bridge.push_cmd(cmd)
+                elif cmd == "check_update":
+                    threading.Thread(target=self.check_update, kwargs={"manual": True}, daemon=True).start()
                 elif cmd == "quit":
                     self.quit()
                     return
@@ -2189,15 +2194,30 @@ class App:
             except Exception:
                 pass
 
-    def check_update(self):
+    def check_update(self, manual=False):
+        with self.update_lock:
+            if self.update_busy:
+                busy = True
+            else:
+                self.update_busy = True
+                busy = False
+        if busy:
+            if manual:
+                self.q.put(("update", "Проверка обновлений уже идёт…", None))
+            return
+
         def report(text, pct=None):
             self.q.put(("update", text, pct))
 
         try:
             import updater
-            updater.check_and_download(report)
+            updater.check_and_download(report, manual=manual)
         except Exception:
             log(traceback.format_exc())
+            if manual:
+                self.q.put(("update", "Не удалось проверить обновления.", None))
+        finally:
+            self.update_busy = False
 
 
 if __name__ == "__main__":

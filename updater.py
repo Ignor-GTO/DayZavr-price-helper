@@ -329,22 +329,33 @@ def launch_pending() -> bool:
     return True
 
 
-def check_and_download(report=None) -> str | None:
-    """Скачать более новую сборку. Возвращает версию, если файл готов к установке."""
+def check_and_download(report=None, manual=False) -> str | None:
+    """Скачать более новую сборку. Возвращает версию, если файл готов к установке.
+
+    При ручной проверке сообщает и об уже установленной последней версии, и об ошибке сети.
+    """
     def say(text, pct=None):
         if report:
             report(text, pct)
 
     if not getattr(sys, "frozen", False):
+        if manual:
+            say("Проверка обновлений работает в собранной программе.")
         return None
     if pending_ready():
         say("Обновление скачано. Оно установится при следующем запуске.", 100)
         return "скачано"
+    if manual:
+        say("Проверяю обновления…")
     info = latest_release()
     if not info:
+        if manual:
+            say("Не удалось проверить обновления.")
         return None
     tag, exe_url, sha_url = info
     if not newer(tag):
+        if manual:
+            say(f"Установлена последняя версия {APP_VERSION}.")
         return None
     ver = tag.lstrip("vV")
     last_pct = [-1]
