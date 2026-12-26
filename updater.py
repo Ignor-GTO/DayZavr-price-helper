@@ -25,6 +25,13 @@ def _exe() -> Path:
     return Path(sys.executable).resolve()
 
 
+def child_env() -> dict:
+    """Новый запуск того же onefile EXE не должен цепляться к уже завершённому родителю."""
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def _pending() -> Path:
     return _exe().with_name(_exe().name + ".new")
 
@@ -220,7 +227,7 @@ def finish_update(pid: int) -> None:
     except OSError:
         pass
     say("Обновление установлено, запускаю программу…")
-    subprocess.Popen([str(exe)], close_fds=True)
+    subprocess.Popen([str(exe)], close_fds=True, env=child_env())
     try:
         bak.unlink(missing_ok=True)
     except OSError:
@@ -237,6 +244,7 @@ def launch_pending() -> bool:
     subprocess.Popen(
         [str(_exe()), "--finish-update", str(os.getpid())],
         close_fds=True,
+        env=child_env(),
     )
     return True
 

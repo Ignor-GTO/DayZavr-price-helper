@@ -224,7 +224,8 @@ def open_map() -> None:
     else:
         cmd = [sys.executable, str(_ROOT / "map_bridge.py"), "--map-window"]
     try:
-        _MAP_PROC = subprocess.Popen(cmd)
+        import updater
+        _MAP_PROC = subprocess.Popen(cmd, env=updater.child_env())
     except Exception:
         webbrowser.open(f"http://127.0.0.1:{PORT}/")
 
@@ -347,7 +348,8 @@ def _select_region_subprocess() -> dict | None:
     else:
         cmd = [sys.executable, str(_ROOT / "map_bridge.py"), "--select-region"]
     import subprocess
-    subprocess.run(cmd)
+    import updater
+    subprocess.run(cmd, env=updater.child_env())
     return _read_region()
 
 
