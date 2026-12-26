@@ -16,6 +16,8 @@ const PROFILES = {
 let prof = PROFILES[localStorage.getItem('dz3d.quality') || 'medium'] || PROFILES.medium;
 
 const $ = id => document.getElementById(id);
+// null — ещё не знаем, отвечает ли приложение; Num 4 на странице только если его нет
+let appCmds = null;
 const statusEl = $('status'), coordEl = $('coords'), speedEl = $('speed');
 
 // ---------------- рендер, сцена, свет ----------------
@@ -89,7 +91,11 @@ canvas.addEventListener('wheel', e => {
 }, { passive: false });
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
-  if (e.code === 'Tab') { e.preventDefault(); $('hud').classList.toggle('collapsed'); return; }
+  if (e.code === 'Numpad4') {
+    e.preventDefault();
+    if (appCmds === false) $('hud').classList.toggle('collapsed');
+    return;
+  }
   if (e.code === 'Escape') { hideMenu(); if (ruler3D.on) finishRuler3D(); return; }
   if (e.code === 'KeyV' && walkMode && !e.repeat) { toggleWalkView(); return; }
   keys.add(e.code);
@@ -2719,6 +2725,25 @@ function toggleGps3D() {
   saveGpsPref3D();
   if (route3D.fromMe) rebuildRoute3D();
 }
+
+// Num 4 из приложения: та же команда, что сворачивает боковую панель на 2D
+async function pollCmds3D() {
+  try {
+    const r = await fetch('/api/cmds', { cache: 'no-store' });
+    if (!r.ok) { if (appCmds !== true) appCmds = false; return; }
+    appCmds = true;
+    const d = await r.json();
+    for (const c of (d.cmds || [])) {
+      if (c === 'map_side') $('hud').classList.toggle('collapsed');
+      else if (c === 'map_gps') $('gps-toggle')?.click();
+      else if (c === 'map_follow') $('gps-follow')?.click();
+    }
+  } catch {
+    if (appCmds !== true) appCmds = false;
+  }
+}
+pollCmds3D();
+setInterval(pollCmds3D, 200);
 
 $('gps-toggle')?.addEventListener('click', toggleGps3D);
 $('gps-follow')?.addEventListener('click', () => {

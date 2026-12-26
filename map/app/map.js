@@ -93,6 +93,8 @@
 
   // ---------- состояние ----------
   let map = null, D = null, base = null, tiersLayer = null, gridLayer = null;
+  // null — ещё не знаем, отвечает ли приложение; Num 4 на странице только если его нет
+  let appCmds = null;
   const groups = {};      // слои событий и зон по ключу
   let placeLayer = null, lootLayer = null, markLayer = null;
   let marks = [];
@@ -1407,6 +1409,11 @@
       if (!$("#dlg").hidden) { if (e.key === "Escape") { closeDlg(); drawMarks(); } return; }
       if (e.target.matches("input, textarea, select")) return;
       if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.code === "Numpad4") {
+        e.preventDefault();
+        if (appCmds === false) toggleSide(!UI.side);
+        return;
+      }
       const k = e.key.toLowerCase();
       const act = {
         escape: () => { hideMenu(); if (ruler.on) finishRuler(); else if (ruler.pts.length) resetRuler(); },
@@ -1417,7 +1424,6 @@
         b: cycleBase, и: cycleBase,
         m: () => { const c = map.getCenter(); addMark(c.lng, c.lat); }, ь: () => { const c = map.getCenter(); addMark(c.lng, c.lat); },
         f: fullscreen, а: fullscreen,
-        tab: () => toggleSide(!UI.side),
         "/": () => $("#search").focus(), ".": () => $("#search").focus(),
       }[k];
       if (act) { e.preventDefault(); act(); }
@@ -1635,10 +1641,11 @@
   });
 
   // Горячие клавиши из приложения DayZavrPrices (Num 1/2/3, Num +/- — настраиваются в «Клавиши»)
-  setInterval(async () => {
+  async function pollCmds() {
     try {
       const r = await fetch("/api/cmds", { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok) { if (appCmds !== true) appCmds = false; return; }
+      appCmds = true;
       const d = await r.json();
       for (const c of (d.cmds || [])) {
         if (c === "map_gps") toggleGps();
@@ -1648,8 +1655,12 @@
         else if (c === "map_zin" && map) map.zoomIn();
         else if (c === "map_zout" && map) map.zoomOut();
       }
-    } catch {}
-  }, 200);
+    } catch {
+      if (appCmds !== true) appCmds = false;
+    }
+  }
+  pollCmds();
+  setInterval(pollCmds, 200);
 
   // Восстановление Live GPS после обновления страницы
   try {
