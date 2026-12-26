@@ -2644,12 +2644,12 @@ function updateTurnHint3D() {
 function stepGps3D(dt) {
   if (!gps3D.on || !gps3D.target) return;
   const R = window.DZ_ROUTER;
-  if (!gps3D.disp || Math.hypot(gps3D.target[0] - gps3D.disp[0], gps3D.target[1] - gps3D.disp[1]) > 120) {
+  if (!gps3D.disp || !gps3D.from || Math.hypot(gps3D.target[0] - gps3D.disp[0], gps3D.target[1] - gps3D.disp[1]) > 120) {
     gps3D.disp = gps3D.target.slice();
   } else {
-    const k = 1 - Math.exp(-dt / 0.35);
-    gps3D.disp[0] += (gps3D.target[0] - gps3D.disp[0]) * k;
-    gps3D.disp[1] += (gps3D.target[1] - gps3D.disp[1]) * k;
+    const u = Math.min(1.35, (performance.now() - (gps3D.fixAt || 0)) / Math.max(1, gps3D.fixDur || 1));
+    gps3D.disp[0] = gps3D.from[0] + (gps3D.target[0] - gps3D.from[0]) * u;
+    gps3D.disp[1] = gps3D.from[1] + (gps3D.target[1] - gps3D.from[1]) * u;
   }
   if (R && gps3D.course) R.stepCourse(gps3D.course, dt);
   const [x, z] = gps3D.disp;
@@ -2739,7 +2739,22 @@ async function pollGps3D() {
     const d = await r.json();
     gps3D.errShown = false;
     if (d.ok && typeof d.x === 'number' && typeof d.z === 'number') {
-      gps3D.target = [d.x, d.z];
+      const fixTs = typeof d.ts === 'number' && d.ts > 0 ? d.ts : performance.now() / 1000;
+      if (gps3D.fixTs !== fixTs) {
+        const next = [d.x, d.z];
+        if (!gps3D.disp || Math.hypot(d.x - gps3D.disp[0], d.z - gps3D.disp[1]) > 120) {
+          gps3D.disp = next.slice();
+          gps3D.from = next.slice();
+          gps3D.fixDur = 1;
+        } else {
+          gps3D.from = gps3D.disp.slice();
+          const gap = gps3D.fixTs ? Math.min(0.55, Math.max(0.12, fixTs - gps3D.fixTs)) : 0.35;
+          gps3D.fixDur = gap * 1000;
+        }
+        gps3D.target = next;
+        gps3D.fixAt = performance.now();
+        gps3D.fixTs = fixTs;
+      }
       gps3D.pos = [d.x, d.z];
       if (window.DZ_ROUTER) {
         if (!gps3D.course) gps3D.course = DZ_ROUTER.createCourse();
@@ -2773,7 +2788,7 @@ function toggleGps3D() {
     if (!REMOTE_3D) fetch('/api/gps/start', { cache: 'no-store' }).catch(() => {});
     gps3D.lastPos = null;
     pollGps3D();
-    gps3D.timer = setInterval(pollGps3D, 350);
+    gps3D.timer = setInterval(pollGps3D, 100);
   } else {
     if (!REMOTE_3D) fetch('/api/gps/stop', { cache: 'no-store' }).catch(() => {});
     clearInterval(gps3D.timer); gps3D.timer = null;

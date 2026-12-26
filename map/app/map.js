@@ -175,7 +175,11 @@
     markLayer = L.layerGroup().addTo(map);
 
     map.on("zoomend", onZoom);
-    map.on("move zoom resize", updateRulers);
+    map.on("move zoom resize", () => {
+      if (gps.on && gps.follow && performance.now() - (gps.rulerTs || 0) < 180) return;
+      gps.rulerTs = performance.now();
+      updateRulers();
+    });
     map.on("moveend", saveHash);
     map.on("mousemove", (e) => showCoords(e.latlng));
     map.on("mouseout", () => { $("#coords").textContent = coordsIdle(); });
@@ -1031,6 +1035,7 @@
   let routeState = { pts: [], mode: "car" };
   let routeRes = null;
   let routeAlong = 0;
+  let routeLineLayers = [];
 
   function setRouteStart(x, z) {
     routeState.fromMe = false;
@@ -1083,6 +1088,7 @@
     routeState.pts = [];
     routeRes = null;
     routeAlong = 0;
+    routeLineLayers = [];
     routeLayer.clearLayers();
     $("#route-card").hidden = true;
     updateTurnHint();
@@ -1217,19 +1223,25 @@
         rebuildRoute();
       });
     });
+    drawRouteLines(res, along);
+  }
+  function drawRouteLines(res, along) {
+    const R = window.DZ_ROUTER;
+    routeLineLayers.forEach((layer) => routeLayer.removeLayer(layer));
+    routeLineLayers = [];
     if (!res || !R) return;
     const segs = trimRouteSegs(res.segs, along);
     const linePts = trimRoutePts(res.pts, along);
     if (linePts.length >= 2) {
-      L.polyline(linePts.map((p) => [p.z, p.x]), { color: "#000", weight: 7, opacity: 0.55 }).addTo(routeLayer);
+      routeLineLayers.push(L.polyline(linePts.map((p) => [p.z, p.x]), { color: "#000", weight: 7, opacity: 0.55 }).addTo(routeLayer));
     }
     for (const seg of segs) {
-      L.polyline(seg.pts.map((p) => [p[1], p[0]]), {
+      routeLineLayers.push(L.polyline(seg.pts.map((p) => [p[1], p[0]]), {
         color: R.CLS_COLOR[seg.cls] || "#38bdf8",
         weight: seg.cls === 0 ? 3 : 4.5,
         opacity: 0.95,
         dashArray: seg.cls === 0 ? "6 6" : null,
-      }).addTo(routeLayer);
+      }).addTo(routeLayer));
     }
   }
   function updateRouteProgress() {
@@ -1238,7 +1250,7 @@
     const along = loc && loc.off < 45 ? loc.along : 0;
     if (Math.abs(along - routeAlong) >= 6 || (along === 0 && routeAlong !== 0)) {
       routeAlong = along;
-      drawRouteGeometry(routeRes, along);
+      drawRouteLines(routeRes, along);
       const R = DZ_ROUTER;
       const left = Math.max(0, routeRes.dist - along);
       const sum = $("#rt-summary");
@@ -1375,11 +1387,20 @@
   }
 
   // ---------- адрес страницы ----------
+  let hashTimer = 0;
   function saveHash() {
     if (!map) return;
-    const c = map.getCenter();
-    history.replaceState(null, "", `#${D.key}/${map.getZoom()}/${Math.round(c.lng)}/${Math.round(c.lat)}`);
-    publishView();
+    const write = () => {
+      const c = map.getCenter();
+      history.replaceState(null, "", `#${D.key}/${map.getZoom()}/${Math.round(c.lng)}/${Math.round(c.lat)}`);
+      publishView();
+    };
+    if (gps.on && gps.follow) {
+      if (hashTimer) return;
+      hashTimer = setTimeout(() => { hashTimer = 0; write(); }, 250);
+      return;
+    }
+    write();
   }
 
   let viewPub = 0;
@@ -1626,26 +1647,45 @@
     el.style.setProperty("--map-rot", `${deg.toFixed(2)}deg`);
   }
 
+  function gpsProgress(ts) {
+    const dur = Math.max(1, gps.fixDur || 1);
+    // Следующая точка может опоздать на один опрос. Короткое продолжение убирает остановку на месте.
+    return Math.min(1.35, (ts - (gps.fixAt || ts)) / dur);
+  }
+
+  function followGps(ll) {
+    const zoom = map.getZoom();
+    map.setView(ll, zoom, { animate: false });
+    const pane = map.getPane("mapPane");
+    const pos = pane && pane._leaflet_pos;
+    if (!pane || !pos) return;
+    const size = map.getSize();
+    const projected = map.project(ll, zoom);
+    const origin = map.getPixelOrigin();
+    // Leaflet двигает карту только на целый пиксель. Доля оставляет игрока в центре.
+    let dx = size.x / 2 - (projected.x - origin.x + pos.x);
+    let dy = size.y / 2 - (projected.y - origin.y + pos.y);
+    dx = Math.max(-2, Math.min(2, dx));
+    dy = Math.max(-2, Math.min(2, dy));
+    pane.style.transform = `translate3d(${(pos.x + dx).toFixed(2)}px, ${(pos.y + dy).toFixed(2)}px, 0)`;
+  }
+
   // Плавная анимация на каждом кадре: позиция, камера, стрелка и поворот карты догоняют данные трекера
   function gpsAnimate(ts) {
     gps.raf = 0;
     if (!gps.on || !gps.target || !map) return;
     const dt = Math.min(0.1, (ts - (gps.lastTs || ts)) / 1000);
     gps.lastTs = ts;
-    if (!gps.disp || Math.hypot(gps.target[0] - gps.disp[0], gps.target[1] - gps.disp[1]) > 120) {
+    if (!gps.disp || !gps.from || Math.hypot(gps.target[0] - gps.disp[0], gps.target[1] - gps.disp[1]) > 120) {
       gps.disp = gps.target.slice();
     } else {
-      const k = 1 - Math.exp(-dt / 0.4);
-      gps.disp[0] += (gps.target[0] - gps.disp[0]) * k;
-      gps.disp[1] += (gps.target[1] - gps.disp[1]) * k;
+      const u = gpsProgress(ts);
+      gps.disp[0] = gps.from[0] + (gps.target[0] - gps.from[0]) * u;
+      gps.disp[1] = gps.from[1] + (gps.target[1] - gps.from[1]) * u;
     }
     const ll = L.latLng(gps.disp[1], gps.disp[0]);
     if (gps.marker) gps.marker.setLatLng(ll);
-    // Камеру двигаем не чаще ~25 раз в секунду: полный setView на каждом кадре тормозит карту.
-    if (gps.follow && ts - (gps.camTs || 0) >= 40) {
-      gps.camTs = ts;
-      map.setView(ll, map.getZoom(), { animate: false });
-    }
+    if (gps.follow) followGps(ll);
 
     const R = window.DZ_ROUTER;
     if (R && gps.course) {
@@ -1680,9 +1720,25 @@
       const d = await r.json();
       gps.errShown = false;
       if (d.ok && typeof d.x === "number" && typeof d.z === "number") {
+        const fixTs = typeof d.ts === "number" && d.ts > 0 ? d.ts : performance.now() / 1000;
+        if (gps.fixTs !== fixTs) {
+          const now = performance.now();
+          const next = [d.x, d.z];
+          if (!gps.disp || Math.hypot(d.x - gps.disp[0], d.z - gps.disp[1]) > 120) {
+            gps.disp = next.slice();
+            gps.from = next.slice();
+            gps.fixDur = 1;
+          } else {
+            gps.from = gps.disp.slice();
+            const gap = gps.fixTs ? Math.min(0.55, Math.max(0.12, fixTs - gps.fixTs)) : 0.35;
+            gps.fixDur = gap * 1000;
+          }
+          gps.target = next;
+          gps.fixAt = now;
+          gps.fixTs = fixTs;
+        }
         gps.pos = [d.x, d.z];
         gps.heading = typeof d.heading === "number" ? d.heading : null;
-        gps.target = [d.x, d.z];
         if (window.DZ_ROUTER) {
           if (!gps.course) gps.course = DZ_ROUTER.createCourse();
           DZ_ROUTER.noteCourse(gps.course, d.x, d.z, gps.heading, performance.now(), routeRes && routeRes.pts);
@@ -1716,7 +1772,7 @@
     if (gps.on) {
       if (!REMOTE) fetch("/api/gps/start", { cache: "no-store" }).catch(() => {});
       pollGps();
-      gps.timer = setInterval(pollGps, 350);
+      gps.timer = setInterval(pollGps, 100);
     } else {
       if (!REMOTE) fetch("/api/gps/stop", { cache: "no-store" }).catch(() => {});
       clearInterval(gps.timer); gps.timer = null;
@@ -2013,7 +2069,7 @@
     gps.on = true;
     updateGpsUi();
     pollGps();
-    gps.timer = setInterval(pollGps, 350);
+    gps.timer = setInterval(pollGps, 100);
     pollShareView();
     setInterval(pollShareView, 300);
   }
