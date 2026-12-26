@@ -5,7 +5,7 @@
 <title>Карта DayZ — офлайн</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=14">
+<link rel="stylesheet" href="app/style.css?v=15">
 </head>
 <body>
 <div id="top-tabs">
@@ -23,7 +23,7 @@
 <div id="settings-view" hidden>
   <div class="sv-card">
     <h2>👥 Друзья на карте (обмен координатами)</h2>
-    <p class="sv-hint">Показывает тебя и друзей на карте через общую Google-таблицу (вкладка <code>CORD</code>). Пока обмен включён, свои метки уходят во вкладку <code>Метки</code>, а метки друзей появляются на 2D- и 3D-карте. Для отправки своей точки должен быть включён <b>📡 Live GPS</b>.</p>
+    <p class="sv-hint">После ника обмен включается сам. Друзья видят тебя и твои метки на 2D- и 3D-карте, пока открыто приложение и включён <b>📡 Live GPS</b>.</p>
 
     <label class="sv-lbl" for="peer-name">Твой ник на карте</label>
     <input id="peer-name" placeholder="Например: Stalker" maxlength="20" autocomplete="off">
@@ -172,6 +172,7 @@
   <main id="map-wrap">
     <button id="show-side" class="icon" title="Показать панель (Tab или Num 4)">⟩</button>
     <div id="map"></div>
+    <div id="peer-live" hidden></div>
     <div id="route-hud" hidden></div>
     <div id="turn-hint" hidden>
       <div class="th-arrow">→</div>
@@ -268,7 +269,8 @@
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
 </script>
-<script src="app/marks_sync.js?v=1" defer></script>
-<script src="app/map.js?v=14" defer></script>
+<script src="app/marks_sync.js?v=2" defer></script>
+<script src="app/peers.js?v=1" defer></script>
+<script src="app/map.js?v=15" defer></script>
 </body>
 </html>

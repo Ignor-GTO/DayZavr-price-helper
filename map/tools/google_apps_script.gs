@@ -36,7 +36,7 @@ function handle_(e) {
   const players = [];
   for (let i = 1; i < fresh.length; i++) {
     const n = fresh[i][0], x = fresh[i][1], z = fresh[i][2], h = fresh[i][3], ts = fresh[i][4];
-    if (!n || now - Number(ts) > 30000) continue;
+    if (!n || now - Number(ts) > 90000) continue;
     players.push({ n: String(n), x: Number(x), z: Number(z), h: h === '' ? null : Number(h) });
   }
 

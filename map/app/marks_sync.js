@@ -45,6 +45,7 @@
     try {
       const d = await call({ mk: "1" });
       if (Array.isArray(d.marks)) accept(d.marks, key);
+      else accept([], key);
     } finally {
       busy = false;
     }

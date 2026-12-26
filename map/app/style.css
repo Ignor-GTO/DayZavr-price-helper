@@ -242,6 +242,15 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .peer-pin { position: relative; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -50%); pointer-events: none; }
 .peer-dot { width: 14px; height: 14px; border-radius: 50%; background: #ff6ad5; border: 2.5px solid #fff; box-shadow: 0 0 8px #ff6ad5, 0 2px 6px #000a; }
 .peer-name { margin-top: 2px; font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+#peer-live {
+  position: absolute; left: 12px; bottom: 12px; z-index: 500;
+  max-width: min(420px, calc(100% - 24px));
+  padding: 6px 10px; border-radius: 8px;
+  background: rgba(16, 18, 20, 0.82); color: #f3efe8;
+  font-size: 12px; line-height: 1.35; pointer-events: none;
+}
+#peer-live[hidden] { display: none; }
+#app.no-side #peer-live { left: 12px; }
 .rt-points { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
 .rt-pt { display: flex; align-items: center; gap: 4px; font-size: 12px; }
 .rt-pt-n { width: 20px; height: 20px; border-radius: 50%; background: #3b82f6; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 11px; flex: none; }

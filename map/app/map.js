@@ -1659,107 +1659,62 @@
 
   // ---------- друзья: обмен координатами через Google-таблицу (вкладка CORD) ----------
   const DEFAULT_SHEET_URL = "https://script.google.com/macros/s/AKfycbwajvOF4DD0xLyCGlLMEnQVvjFVxOGPWPcY7LuW316L7VkFJMLo6hO2iz7127U3Km2R8w/exec";
-  const peer = {
-    on: false, timer: null, busy: false, layer: null,
-    others: new Map(), // имя -> { x, z, h, age }
+  const peer = { layer: null };
+  window.DZ_PEER_POS = () => {
+    if (!gps.on || !gps.pos) return null;
+    return { x: gps.pos[0], z: gps.pos[1], h: typeof gps.heading === "number" ? gps.heading : null };
   };
-  const peerName = () => {
-    const v = (($("#peer-name") && $("#peer-name").value) || "").trim();
-    if (v) localStorage.setItem("dzmap.name", v);
-    return v || localStorage.getItem("dzmap.name") || "Игрок";
-  };
-  const peerUrl = () => {
-    const v = (($("#peer-url") && $("#peer-url").value) || "").trim();
-    if (v) localStorage.setItem("dzmap.sheet_url", v);
-    return v || localStorage.getItem("dzmap.sheet_url") || DEFAULT_SHEET_URL;
-  };
-  const peerStatus = (t) => { const el = $("#peer-status"); if (el) el.textContent = t; };
   function updatePeerMarkers() {
     if (!map) return;
     if (!peer.layer) peer.layer = L.layerGroup();
     if (!map.hasLayer(peer.layer)) peer.layer.addTo(map);
     peer.layer.clearLayers();
-    for (const [name, p] of peer.others) {
-      const html = `<div class="peer-pin"><div class="peer-dot"></div><div class="peer-name">${esc(name)}</div></div>`;
+    const list = window.DZPeers ? DZPeers.others() : [];
+    for (const p of list) {
+      const html = `<div class="peer-pin"><div class="peer-dot"></div><div class="peer-name">${esc(p.n)}</div></div>`;
       L.marker(L.latLng(p.z, p.x), {
         icon: L.divIcon({ className: "", html, iconSize: [0, 0] }),
         interactive: false, zIndexOffset: 1900,
       }).addTo(peer.layer);
     }
   }
-  async function syncPeers() {
-    if (!peer.on || peer.busy) return;
-    const url = peerUrl();
-    if (!url) { peerStatus("Вставь ссылку Apps Script."); return; }
-    peer.busy = true;
-    try {
-      const me = peerName();
-      const qs = new URLSearchParams();
-      if (gps.pos) {
-        qs.set("n", me);
-        qs.set("x", Math.round(gps.pos[0]));
-        qs.set("z", Math.round(gps.pos[1]));
-        if (typeof gps.heading === "number") qs.set("h", Math.round(gps.heading));
-      } else {
-        peerStatus("Нет своей позиции — включи 📡 Live GPS. Друзей смотрим, но свою точку не отправляем.");
-      }
-      const sep = url.includes("?") ? "&" : "?";
-      const r = await fetch(url + sep + qs.toString(), { cache: "no-store" });
-      if (!r.ok) throw new Error("HTTP " + r.status + " (проверь доступ «Все» в развертывании)");
-      const text = await r.text();
-      let d;
-      try { d = JSON.parse(text); }
-      catch { throw new Error("ответ не JSON — ссылка ведёт на страницу входа, а не на скрипт (доступ «Все»?)"); }
-      peer.others.clear();
-      const list = Array.isArray(d.players) ? d.players : [];
-      for (const p of list) {
-        if (!p || !p.n || p.n === me) continue;
-        if (typeof p.x !== "number" || typeof p.z !== "number") continue;
-        peer.others.set(p.n, p);
-      }
-      updatePeerMarkers();
-      const cnt = peer.others.size;
-      peerStatus(cnt ? `Подключено ✔ Друзей на карте: ${cnt}` : "Подключено ✔ Других игроков пока нет");
-    } catch (e) {
-      peerStatus("Ошибка связи с таблицей: " + e.message);
-    } finally {
-      peer.busy = false;
-    }
+  function refreshPeerButton() {
+    const btn = $("#peer-sync");
+    const on = localStorage.getItem("dzmap.peer_on") === "1";
+    if (btn) btn.textContent = on ? "Выключить обмен" : "Включить обмен";
   }
   function setPeerOn(on) {
-    peer.on = !!on;
-    localStorage.setItem("dzmap.peer_on", peer.on ? "1" : "0");
-    const btn = $("#peer-sync");
-    if (btn) btn.textContent = peer.on ? "Выключить обмен" : "Включить обмен";
-    if (peer.timer) { clearInterval(peer.timer); peer.timer = null; }
-    if (peer.on) {
-      syncPeers();
-      peer.timer = setInterval(syncPeers, 2500);
-      if (D && window.DZMarks) {
-        DZMarks.start(D.key);
-        DZMarks.publishAll(D.key, marks).catch(() => {});
-      }
-      if (map) drawMarks();
-    } else {
-      peer.others.clear();
-      updatePeerMarkers();
-      if (D && window.DZMarks) DZMarks.start(D.key);
-      if (map) drawMarks();
-      peerStatus("Обмен выключен.");
+    localStorage.setItem("dzmap.peer_on", on ? "1" : "0");
+    refreshPeerButton();
+    if (window.DZPeers) DZPeers.start();
+    if (D && window.DZMarks) {
+      DZMarks.start(D.key);
+      if (on) DZMarks.publishAll(D.key, marks).catch(() => {});
     }
+    if (!on) updatePeerMarkers();
+    if (map) drawMarks();
   }
   if ($("#peer-name")) {
     $("#peer-name").value = localStorage.getItem("dzmap.name") || "";
-    $("#peer-name").addEventListener("input", (e) => localStorage.setItem("dzmap.name", e.target.value.trim()));
+    $("#peer-name").addEventListener("input", (e) => {
+      const name = e.target.value.trim();
+      localStorage.setItem("dzmap.name", name);
+      if (name && localStorage.getItem("dzmap.peer_on") !== "0") setPeerOn(true);
+    });
   }
   if ($("#peer-url")) {
     $("#peer-url").value = localStorage.getItem("dzmap.sheet_url") || DEFAULT_SHEET_URL;
     $("#peer-url").addEventListener("input", (e) => localStorage.setItem("dzmap.sheet_url", e.target.value.trim()));
   }
   $("#peer-toggle")?.addEventListener("click", () => { const b = $("#peer-box"); b.hidden = !b.hidden; });
-  $("#peer-sync")?.addEventListener("click", () => setPeerOn(!peer.on));
+  $("#peer-sync")?.addEventListener("click", () => setPeerOn(localStorage.getItem("dzmap.peer_on") !== "1"));
+  if (window.DZPeers) DZPeers.onChange(() => updatePeerMarkers());
   if (window.DZMarks) DZMarks.onChange(() => { if (map) drawMarks(); });
-  if (localStorage.getItem("dzmap.peer_on") === "1") setPeerOn(true);
+  if (window.DZPeers && DZPeers.ensureOn()) setPeerOn(true);
+  else {
+    refreshPeerButton();
+    if (localStorage.getItem("dzmap.peer_on") === "1") setPeerOn(true);
+  }
 
   // ---------- верхние вкладки: Карта / Цены товаров ----------
   const pv = { items: null, sort: "sell", dir: -1 };

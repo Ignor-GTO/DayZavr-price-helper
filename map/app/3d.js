@@ -1312,6 +1312,16 @@ function rebuildMarkers() {
       addPin(p.x, p.z, 'm-place ' + (p.type || ''), p.name, maxD, 25);
     }
   }
+  if (window.DZPeers) {
+    for (const p of DZPeers.others()) {
+      const el = document.createElement('div');
+      el.className = 'm-pin m-peer';
+      el.textContent = p.n;
+      el.style.display = 'none';
+      markerLayer.appendChild(el);
+      activePins.push({ x: p.x, y: groundY(p.x, p.z) + 16, z: -p.z, el, maxD: 40000 });
+    }
+  }
   if (F.marks) {
     try {
       const list = JSON.parse(localStorage.getItem('dzmap.marks.' + KEY) || '[]');
@@ -2434,6 +2444,15 @@ async function main() {
   buildGrid3D();
   loadMapData().then(() => {
     if (MAP_DATA) { initFilters(); rebuildMarkers(); restoreLootHi3(); }
+    window.DZ_PEER_POS = () => {
+      if (!gps3D.on || !gps3D.pos) return null;
+      const heading = gps3D.course && typeof gps3D.course.arrow === 'number' ? gps3D.course.arrow : null;
+      return { x: gps3D.pos[0], z: gps3D.pos[1], h: heading };
+    };
+    if (window.DZPeers) {
+      DZPeers.onChange(() => rebuildMarkers());
+      if (DZPeers.ensureOn() || DZPeers.enabled()) DZPeers.start();
+    }
     if (window.DZMarks) {
       DZMarks.onChange(() => rebuildMarkers());
       DZMarks.start(KEY);
