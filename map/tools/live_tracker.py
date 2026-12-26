@@ -470,8 +470,10 @@ async def tracker_loop(region: dict, interval: float):
     hdg_x = hdg_z = None
     last_t = 0.0
     heading = None
+    pending_h = None
     jump_buf = []  # кандидаты на прыжок: [(x, z)]
     prev_gray = None
+    hist = []  # последние точки для скорости: [(t, x, z)]
 
     with mss.MSS() as sct:
         while True:
@@ -503,6 +505,7 @@ async def tracker_loop(region: dict, interval: float):
                 prev_gray = cur_gray
 
                 if x is not None and z is not None:
+                    speed = 0.0
                     if last_x is not None:
                         dist = math.hypot(x - last_x, z - last_z)
                         allowed = MAX_SPEED * max(0.2, t0 - last_t) + 15.0
@@ -516,23 +519,40 @@ async def tracker_loop(region: dict, interval: float):
                                 continue
                             jump_buf = []
                             heading = None
+                            pending_h = None
                             hdg_x, hdg_z = x, z
+                            hist = []
                         else:
                             jump_buf = []
                             if dist < 6.0:
                                 # мелкое дрожание OCR сглаживаем
                                 x = last_x * 0.5 + x * 0.5
                                 z = last_z * 0.5 + z * 0.5
+                            hist.append((t0, x, z))
+                            hist = [p for p in hist if t0 - p[0] <= 1.6]
+                            moved = math.hypot(x - hist[0][1], z - hist[0][2]) if hist else 0.0
+                            span = max(0.2, t0 - hist[0][0]) if hist else 0.2
+                            speed = moved / span
                             if hdg_x is None:
                                 hdg_x, hdg_z = x, z
-                            elif math.hypot(x - hdg_x, z - hdg_z) >= 18.0:
-                                # 0° = Север (+Z), 90° = Восток (+X); курс по базе ≥ 18 м — шум OCR даёт < 10°
+                            elif speed >= 2.4 and math.hypot(x - hdg_x, z - hdg_z) >= 32.0:
+                                # 0° = Север (+Z), 90° = Восток (+X). База 32 м и порог скорости
+                                # не дают курсу дёргаться от мелкого руля и шума OCR.
                                 raw_h = (math.degrees(math.atan2(x - hdg_x, z - hdg_z)) + 360.0) % 360.0
                                 if heading is None:
                                     heading = raw_h
+                                    pending_h = None
                                 else:
                                     diff = ((raw_h - heading + 540.0) % 360.0) - 180.0
-                                    heading = (heading + diff * 0.35 + 360.0) % 360.0
+                                    if abs(diff) > 35.0:
+                                        if pending_h is not None and abs(((raw_h - pending_h + 540.0) % 360.0) - 180.0) < 18.0:
+                                            heading = raw_h
+                                            pending_h = None
+                                        else:
+                                            pending_h = raw_h
+                                    else:
+                                        pending_h = None
+                                        heading = (heading + diff * 0.22 + 360.0) % 360.0
                                 hdg_x, hdg_z = x, z
                     last_x, last_z, last_t = x, z, t0
                     with STATE_LOCK:
@@ -541,6 +561,7 @@ async def tracker_loop(region: dict, interval: float):
                             "x": round(x, 1),
                             "z": round(z, 1),
                             "heading": round(heading, 1) if heading is not None else None,
+                            "speed": round(speed, 2) if last_x is not None else 0,
                             "cell_px": round(cached_cell, 1) if cached_cell else None,
                             "ts": time.time(),
                             "err": None,

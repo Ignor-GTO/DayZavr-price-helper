@@ -1981,6 +1981,7 @@ function clearRoute3D() {
   route3DRes = null;
   if (route3DGroup) { scene.remove(route3DGroup); route3DGroup = null; }
   $('route-card').hidden = true;
+  updateTurnHint3D();
   if (window.DZ_ROUTER) DZ_ROUTER.saveRoute(KEY, null);
 }
 function setRouteStart3D(x, z) {
@@ -2010,9 +2011,10 @@ function followRouteFromMe3D() {
     toast('🏁 Вы прибыли', 5000);
   }
   const last = gps3D.routeAt, now = performance.now();
-  // Пересчёт маршрута (A*) дорогой: только когда ушли far от прошлой точки или прошло время
-  if (last && Math.hypot(last.x - x, last.z - z) < 40) return;
-  if (last && now - last.t < 4000) return;
+  const loc = route3DRes && window.DZ_ROUTER && DZ_ROUTER.locateOnRoute(route3DRes.pts, x, z);
+  // Пока едем по линии, маршрут не пересчитываем: A* дорогой, а линия и так верная.
+  if (loc && loc.off < 35) { updateTurnHint3D(); return; }
+  if (last && now - last.t < 2500) return;
   gps3D.routeAt = { x, z, t: now };
   route3D.pts[0] = { x, z };
   rebuildRoute3D();
@@ -2057,7 +2059,7 @@ $('rt-points').onclick = (e) => {
 function rebuildRoute3D() {
   if (route3DGroup) { scene.remove(route3DGroup); route3DGroup = null; }
   const R = window.DZ_ROUTER;
-  if (!R || !route3D.pts.length || !W || !STEP) { $('route-card').hidden = true; return; }
+  if (!R || !route3D.pts.length || !W || !STEP) { route3DRes = null; $('route-card').hidden = true; updateTurnHint3D(); return; }
   R.saveRoute(KEY, route3D);
   route3DGroup = new THREE.Group();
   // Маяки А / промежуточные / Б
@@ -2084,6 +2086,7 @@ function rebuildRoute3D() {
     $('rt-summary').innerHTML = 'Точка <b>А</b> выбрана.<small>ПКМ по земле → «Маршрут сюда»</small>';
     $('rt-next').hidden = true;
     scene.add(route3DGroup);
+    updateTurnHint3D();
     return;
   }
   const res = R.findRoute(KEY, route3D.pts, route3D.mode, MAP_DATA && MAP_DATA.places);
@@ -2126,6 +2129,7 @@ function rebuildRoute3D() {
   } else {
     $('rt-next').hidden = true;
   }
+  updateTurnHint3D();
 }
 $('rt-car').onclick = () => { route3D.mode = 'car'; rebuildRoute3D(); };
 $('rt-foot').onclick = () => { route3D.mode = 'foot'; rebuildRoute3D(); };
@@ -2494,6 +2498,7 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (W && STEP) {
     if (walkMode) walkStep(dt); else fly(dt);
+    stepGps3D(dt);
     syncClipPlanes();
     updateChunks(false);
     camera.getWorldDirection(camDir);
@@ -2503,7 +2508,9 @@ function animate() {
   }
   renderer.render(scene, camera);
   const p = camera.position;
-  if (markersDirty || p.x !== lastMX || p.y !== lastMY || p.z !== lastMZ || look.yaw !== lastYaw || look.pitch !== lastPitch) {
+  const markerMove = Math.hypot(p.x - lastMX, p.y - lastMY, p.z - lastMZ);
+  const markerTurn = Math.abs(look.yaw - lastYaw) + Math.abs(look.pitch - lastPitch);
+  if (markersDirty || markerMove > 0.45 || markerTurn > 0.006) {
     lastMX = p.x; lastMY = p.y; lastMZ = p.z; lastYaw = look.yaw; lastPitch = look.pitch;
     markersDirty = false;
     updateMarkers();
@@ -2520,7 +2527,72 @@ function animate() {
 }
 // ---------- Live GPS в 3D (из tools/live_tracker.py) ----------
 const GPS_URL_3D = 'http://127.0.0.1:28765/pos';
-const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, arrived: false };
+const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, arrived: false, course: null, target: null, disp: null };
+
+function updateTurnHint3D() {
+  const box = $('turn-hint');
+  if (!box) return;
+  const R = window.DZ_ROUTER;
+  const pos = gps3D.disp || gps3D.pos;
+  if (!R || !route3DRes || !pos || !gps3D.on) { box.hidden = true; return; }
+  const turn = R.nextTurn(route3DRes.pts, pos[0], pos[1]);
+  if (!turn || turn.off > 45 || turn.dist > 100) { box.hidden = true; return; }
+  box.hidden = false;
+  box.querySelector('.th-arrow').textContent = turn.dir;
+  box.querySelector('.th-dist').textContent = `${Math.round(turn.dist)} м`;
+  box.querySelector('.th-text').textContent = turn.text;
+}
+
+function stepGps3D(dt) {
+  if (!gps3D.on || !gps3D.target) return;
+  const R = window.DZ_ROUTER;
+  if (!gps3D.disp || Math.hypot(gps3D.target[0] - gps3D.disp[0], gps3D.target[1] - gps3D.disp[1]) > 120) {
+    gps3D.disp = gps3D.target.slice();
+  } else {
+    const k = 1 - Math.exp(-dt / 0.35);
+    gps3D.disp[0] += (gps3D.target[0] - gps3D.disp[0]) * k;
+    gps3D.disp[1] += (gps3D.target[1] - gps3D.disp[1]) * k;
+  }
+  if (R && gps3D.course) R.stepCourse(gps3D.course, dt);
+  const [x, z] = gps3D.disp;
+  const y = typeof groundY === 'function' ? groundY(x, z) : 0;
+  const g = ensureGpsBeacon3D();
+  g.position.set(x, isFinite(y) ? y : 0, -z);
+  if (gps3D.course && typeof gps3D.course.arrow === 'number') g.rotation.y = -gps3D.course.arrow * Math.PI / 180;
+  g.visible = true;
+  if (gps3D.follow) {
+    const gy = isFinite(y) ? y : 0;
+    const heading = gps3D.course && typeof gps3D.course.shown === 'number' ? gps3D.course.shown : null;
+    const yaw = heading == null ? look.yaw : -heading * Math.PI / 180;
+    if (route3D.mode === 'car') {
+      if (walkMode && !walkFP && typeof charPos !== 'undefined') {
+        charPos.set(x, gy, -z);
+        charYaw = yaw + Math.PI;
+        look.yaw = yaw;
+        look.pitch = -0.55;
+        walkCamDist = 11.7;
+        applyLook();
+      } else {
+        const cx = x + Math.sin(yaw) * 10.0;
+        const cz = -z + Math.cos(yaw) * 10.0;
+        const cy = Math.max(gy, groundY(cx, -cz)) + 10.0;
+        camera.position.set(cx, cy, cz);
+        look.yaw = yaw;
+        look.pitch = -0.55;
+        applyLook();
+      }
+    } else if (gps3D.lastPos) {
+      camera.position.x += x - gps3D.lastPos[0];
+      camera.position.z -= z - gps3D.lastPos[1];
+    } else {
+      camera.position.set(x, gy + 120, -z + 120);
+    }
+    gps3D.lastPos = [x, z];
+    markersDirty = true;
+  }
+  gps3D.pos = [x, z];
+  updateTurnHint3D();
+}
 
 function ensureGpsBeacon3D() {
   if (gps3D.grp) return gps3D.grp;
@@ -2569,41 +2641,13 @@ async function pollGps3D() {
     const d = await r.json();
     gps3D.errShown = false;
     if (d.ok && typeof d.x === 'number' && typeof d.z === 'number') {
-      const y = typeof groundY === 'function' ? groundY(d.x, d.z) : 0;
-      const g = ensureGpsBeacon3D();
-      g.position.set(d.x, isFinite(y) ? y : 0, -d.z);
-      if (typeof d.heading === 'number') g.rotation.y = -d.heading * Math.PI / 180;
-      g.visible = true;
-      if (gps3D.follow) {
-        const gy = isFinite(y) ? y : 0;
-        const yaw = typeof d.heading === 'number' ? -d.heading * Math.PI / 180 : look.yaw;
-        if (route3D.mode === 'car') {
-          if (walkMode && !walkFP && typeof charPos !== 'undefined') {
-            charPos.set(d.x, gy, -d.z);
-            charYaw = yaw + Math.PI;
-            look.yaw = yaw;
-            look.pitch = -0.55;
-            walkCamDist = 11.7; // горизонталь ≈ 10 м назад, высота ≈ 7.6 м над персонажем при наклоне вниз
-            applyLook();
-          } else {
-            const cx = d.x + Math.sin(yaw) * 10.0;
-            const cz = -d.z + Math.cos(yaw) * 10.0;
-            const cy = Math.max(gy, groundY(cx, -cz)) + 10.0;
-            camera.position.set(cx, cy, cz);
-            look.yaw = yaw;
-            look.pitch = -0.55;
-            applyLook();
-          }
-        } else if (gps3D.lastPos) {
-          camera.position.x += d.x - gps3D.lastPos[0];
-          camera.position.z -= d.z - gps3D.lastPos[1];
-        } else {
-          camera.position.set(d.x, gy + 120, -d.z + 120);
-        }
-        markersDirty = true;
-      }
-      gps3D.lastPos = [d.x, d.z];
+      gps3D.target = [d.x, d.z];
       gps3D.pos = [d.x, d.z];
+      if (window.DZ_ROUTER) {
+        if (!gps3D.course) gps3D.course = DZ_ROUTER.createCourse();
+        DZ_ROUTER.noteCourse(gps3D.course, d.x, d.z, typeof d.heading === 'number' ? d.heading : null, performance.now(), route3DRes && route3DRes.pts);
+      }
+      if (!gps3D.disp) stepGps3D(0.016);
       followRouteFromMe3D();
     }
   } catch {
@@ -2635,7 +2679,8 @@ function toggleGps3D() {
     fetch('/api/gps/stop', { cache: 'no-store' }).catch(() => {});
     clearInterval(gps3D.timer); gps3D.timer = null;
     if (gps3D.grp) gps3D.grp.visible = false;
-    gps3D.pos = null; gps3D.lastPos = null;
+    gps3D.pos = null; gps3D.lastPos = null; gps3D.target = null; gps3D.disp = null; gps3D.course = null;
+    updateTurnHint3D();
   }
   updateGpsUi3D();
   saveGpsPref3D();

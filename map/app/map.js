@@ -1026,6 +1026,7 @@
   // ---------- навигатор по дорогам ----------
   const routeLayer = L.layerGroup();
   let routeState = { pts: [], mode: "car" };
+  let routeRes = null;
 
   function setRouteStart(x, z) {
     routeState.fromMe = false;
@@ -1054,8 +1055,9 @@
       toast("🏁 Вы прибыли", 5000);
     }
     const last = gps.routeAt, now = performance.now();
-    if (last && Math.hypot(last.x - x, last.z - z) < 12) return;
-    if (last && now - last.t < 1500) return;
+    const loc = routeRes && window.DZ_ROUTER && DZ_ROUTER.locateOnRoute(routeRes.pts, x, z);
+    if (loc && loc.off < 35) { updateTurnHint(); return; }
+    if (last && now - last.t < 2000) return;
     gps.routeAt = { x, z, t: now };
     routeState.pts[0] = { x, z };
     rebuildRoute();
@@ -1074,8 +1076,10 @@
   }
   function clearRoute() {
     routeState.pts = [];
+    routeRes = null;
     routeLayer.clearLayers();
     $("#route-card").hidden = true;
+    updateTurnHint();
     if (window.DZ_ROUTER) DZ_ROUTER.saveRoute(D.key, null);
   }
   // Список точек маршрута: порядок обхода меняется ↑ ↓, лишние промежуточные точки удаляются ✕
@@ -1159,7 +1163,7 @@
     if (map && !map.hasLayer(routeLayer)) routeLayer.addTo(map);
     routeLayer.clearLayers();
     const R = window.DZ_ROUTER;
-    if (!R || !routeState.pts.length) { $("#route-card").hidden = true; renderRouteHud(null); return; }
+    if (!R || !routeState.pts.length) { routeRes = null; $("#route-card").hidden = true; renderRouteHud(null); updateTurnHint(); return; }
     R.saveRoute(D.key, routeState);
     // Маркеры А, промежуточные, Б (перетаскиваемые)
     routeState.pts.forEach((pt, idx) => {
@@ -1187,20 +1191,25 @@
     renderRoutePoints();
 
     if (routeState.pts.length < 2) {
+      routeRes = null;
       $("#rt-summary").innerHTML = "Точка <b>А</b> выбрана.<small>ПКМ по карте → «Маршрут сюда»</small>";
       $("#rt-steps").innerHTML = "";
       $("#rt-steps").hidden = true;
       renderRouteHud(null);
+      updateTurnHint();
       return;
     }
     const res = R.findRoute(D.key, routeState.pts, routeState.mode, D.places);
+    routeRes = res;
     if (!res) {
       $("#rt-summary").innerHTML = "Для этой карты дорожный граф не собран.";
       $("#rt-steps").innerHTML = "";
       renderRouteHud(null);
+      updateTurnHint();
       return;
     }
     renderRouteHud(res);
+    updateTurnHint();
     // Рисуем подложку и цветные сегменты
     const allLL = res.pts.map((p) => [p.z, p.x]);
     L.polyline(allLL, { color: "#000", weight: 7, opacity: 0.55 }).addTo(routeLayer);
@@ -1477,7 +1486,22 @@
 
   // ---------- Live GPS (из tools/live_tracker.py) ----------
   const GPS_URL = "http://127.0.0.1:28765/pos";
-  const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, marker: null, pos: null, errShown: false, routeAt: null, arrived: false };
+  const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, marker: null, pos: null, errShown: false, routeAt: null, arrived: false, course: null };
+
+  function updateTurnHint() {
+    const box = $("#turn-hint");
+    if (!box) return;
+    const R = window.DZ_ROUTER;
+    const pos = gps.disp || gps.pos;
+    const mapHidden = $("#app") && $("#app").style.display === "none";
+    if (mapHidden || !R || !routeRes || !pos || !gps.on) { box.hidden = true; return; }
+    const turn = R.nextTurn(routeRes.pts, pos[0], pos[1]);
+    if (!turn || turn.off > 45 || turn.dist > 100) { box.hidden = true; return; }
+    box.hidden = false;
+    box.querySelector(".th-arrow").textContent = turn.dir;
+    box.querySelector(".th-dist").textContent = `${Math.round(turn.dist)} м`;
+    box.querySelector(".th-text").textContent = turn.text;
+  }
 
   function setMapRotation(deg) {
     const el = $("#map");
@@ -1509,14 +1533,18 @@
     if (gps.marker) gps.marker.setLatLng(ll);
     if (gps.follow) map.setView(ll, map.getZoom(), { animate: false });
 
-    if (typeof gps.heading === "number") {
-      if (typeof gps.dispHeading !== "number") gps.dispHeading = gps.heading;
-      const dh = ((gps.heading - gps.dispHeading + 540) % 360) - 180;
-      gps.dispHeading += dh * (1 - Math.exp(-dt / 0.9));
+    const R = window.DZ_ROUTER;
+    if (R && gps.course) {
+      R.stepCourse(gps.course, dt);
+      gps.dispHeading = gps.course.shown;
       const arrow = gps.marker && gps.marker.getElement() && gps.marker.getElement().querySelector(".gps-arrow");
-      if (arrow) { arrow.style.display = ""; arrow.style.transform = `rotate(${gps.dispHeading.toFixed(1)}deg)`; }
-      if (gps.rot) setMapRotation(gps.dispHeading);
+      if (arrow && typeof gps.course.arrow === "number") {
+        arrow.style.display = "";
+        arrow.style.transform = `rotate(${gps.course.arrow.toFixed(1)}deg)`;
+      }
+      if (gps.rot && typeof gps.course.shown === "number") setMapRotation(gps.course.shown);
     }
+    updateTurnHint();
     gps.raf = requestAnimationFrame(gpsAnimate);
   }
 
@@ -1538,6 +1566,10 @@
         gps.pos = [d.x, d.z];
         gps.heading = typeof d.heading === "number" ? d.heading : null;
         gps.target = [d.x, d.z];
+        if (window.DZ_ROUTER) {
+          if (!gps.course) gps.course = DZ_ROUTER.createCourse();
+          DZ_ROUTER.noteCourse(gps.course, d.x, d.z, gps.heading, performance.now(), routeRes && routeRes.pts);
+        }
         if (!gps.marker || !map.hasLayer(gps.marker)) {
           const html = `<div class="gps-pin"><div class="gps-ring"></div><div class="gps-arrow" style="display:none"></div><div class="gps-dot"></div></div>`;
           const ic = L.divIcon({ className: "", html, iconSize: [22, 22], iconAnchor: [11, 11] });
@@ -1574,7 +1606,9 @@
       if (gps.raf) { cancelAnimationFrame(gps.raf); gps.raf = 0; }
       gps.pos = gps.target = gps.disp = null;
       gps.dispHeading = null;
+      gps.course = null;
       setMapRotation(0);
+      updateTurnHint();
     }
     updateGpsUi();
     saveGpsPref();
@@ -1806,6 +1840,8 @@
       $("#app").style.display = v === "map" ? "" : "none";
       $("#prices-view").hidden = v !== "prices";
       $("#settings-view").hidden = v !== "settings";
+      if (v !== "map") updateTurnHint();
+      else updateTurnHint();
       if (v === "prices") loadPricesView();
       else if (v === "map" && map) setTimeout(() => map.invalidateSize(), 50);
     });

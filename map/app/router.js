@@ -435,5 +435,97 @@
     } catch {}
   }
 
-  window.DZ_ROUTER = { findRoute, fmtDist, fmtTime, loadSaved, saveRoute, CLS_COLOR };
+  const TURN_DEG = 42;
+
+  function angDelta(from, to) {
+    return ((to - from + 540) % 360) - 180;
+  }
+  function headingOf(a, b) {
+    return (Math.atan2(b.x - a.x, b.z - a.z) * 180 / Math.PI + 360) % 360;
+  }
+  function locateOnRoute(pts, x, z) {
+    if (!pts || pts.length < 2) return null;
+    let best = null, along = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const len = Math.hypot(dx, dz) || 1;
+      let t = ((x - a.x) * dx + (z - a.z) * dz) / (len * len);
+      t = Math.max(0, Math.min(1, t));
+      const px = a.x + dx * t, pz = a.z + dz * t;
+      const off = Math.hypot(x - px, z - pz);
+      if (!best || off < best.off) {
+        best = { off, along: along + len * t, heading: headingOf(a, b), x: px, z: pz, i };
+      }
+      along += len;
+    }
+    best.total = along;
+    return best;
+  }
+  function turnAt(pts, i) {
+    let a = i - 1;
+    while (a > 0 && Math.hypot(pts[i].x - pts[a].x, pts[i].z - pts[a].z) < 25) a--;
+    let b = i + 1;
+    while (b < pts.length - 1 && Math.hypot(pts[b].x - pts[i].x, pts[b].z - pts[i].z) < 25) b++;
+    let ang = angDelta(headingOf(pts[a], pts[i]), headingOf(pts[i], pts[b]));
+    if (Math.abs(ang) < TURN_DEG) return null;
+    const sharp = Math.abs(ang) > 115;
+    const right = ang > 0;
+    return {
+      x: pts[i].x, z: pts[i].z, ang,
+      dir: right ? (sharp ? '↱' : '→') : (sharp ? '↰' : '←'),
+      text: right ? (sharp ? 'Резко направо' : 'Направо') : (sharp ? 'Резко налево' : 'Налево'),
+    };
+  }
+  function nextTurn(pts, x, z) {
+    const loc = locateOnRoute(pts, x, z);
+    if (!loc) return null;
+    let along = 0;
+    for (let i = 1; i < pts.length - 1; i++) {
+      along += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      if (along + 8 < loc.along) continue;
+      const turn = turnAt(pts, i);
+      if (!turn) continue;
+      const dist = along - loc.along;
+      if (dist < -12) continue;
+      return { ...turn, dist: Math.max(0, dist), off: loc.off };
+    }
+    return null;
+  }
+  function createCourse() {
+    return { shown: null, arrow: null, target: null, speed: 0, px: null, pz: null, pt: 0 };
+  }
+  function noteCourse(course, x, z, heading, now, routePts) {
+    if (course.px != null) {
+      const dt = Math.max(0.05, (now - course.pt) / 1000);
+      const inst = Math.hypot(x - course.px, z - course.pz) / dt;
+      course.speed = course.speed ? course.speed * 0.65 + inst * 0.35 : inst;
+    }
+    course.px = x; course.pz = z; course.pt = now;
+    let target = typeof heading === 'number' ? heading : null;
+    if (routePts && routePts.length > 1 && course.speed > 2) {
+      const loc = locateOnRoute(routePts, x, z);
+      if (loc && loc.off < 28) target = loc.heading;
+    }
+    if (typeof target === 'number' && (course.speed > 2.2 || course.target == null)) course.target = target;
+  }
+  function stepCourse(course, dt) {
+    if (course.target == null) return course;
+    if (course.shown == null) {
+      course.shown = course.arrow = course.target;
+      return course;
+    }
+    const da = angDelta(course.arrow, course.target);
+    course.arrow = (course.arrow + da * (1 - Math.exp(-dt / 0.28)) + 360) % 360;
+    if (course.speed < 2) return course;
+    const d = angDelta(course.shown, course.target);
+    if (Math.abs(d) < 4.5) return course;
+    course.shown = (course.shown + d * (1 - Math.exp(-dt / 1.15)) + 360) % 360;
+    return course;
+  }
+
+  window.DZ_ROUTER = {
+    findRoute, fmtDist, fmtTime, loadSaved, saveRoute, CLS_COLOR,
+    locateOnRoute, nextTurn, createCourse, noteCourse, stepCourse, TURN_DEG,
+  };
 })();

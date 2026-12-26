@@ -243,6 +243,17 @@
   #hud.collapsed ~ #route-card #rt-swap,
   #hud.collapsed ~ #route-card .rt-pt button { display: none; }
   #route-card[hidden] { display: none; }
+  #turn-hint {
+    position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 12;
+    display: flex; align-items: center; gap: 12px; min-width: 168px;
+    padding: 8px 14px 8px 10px; background: #0b0b0b; color: #f2f2f2;
+    border: 1px solid #2a2a2a; box-shadow: 0 8px 22px #000a;
+    font-family: "Segoe UI", sans-serif; pointer-events: none;
+  }
+  #turn-hint[hidden] { display: none; }
+  .th-arrow { width: 46px; height: 46px; display: grid; place-items: center; font-size: 34px; line-height: 1; color: #ff7a2f; }
+  .th-dist { font-size: 22px; font-weight: 700; line-height: 1; }
+  .th-text { margin-top: 3px; font-size: 13px; color: #d8d8d8; }
   .rt-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
   .rt-head b { font-size: 13px; margin-right: auto; }
   .rt-modes { display: flex; gap: 2px; }
@@ -351,6 +362,13 @@
 </aside>
 <button id="showHud" class="icon" title="Показать панель (Tab)">⟩</button>
 <div id="coords"></div>
+<div id="turn-hint" hidden>
+  <div class="th-arrow">→</div>
+  <div>
+    <div class="th-dist">100 м</div>
+    <div class="th-text">Направо</div>
+  </div>
+</div>
 <div id="route-card" hidden>
   <div class="rt-head">
     <b>🧭 Маршрут</b>
@@ -399,8 +417,8 @@
 </div>
 <script src="data/loot_catalog.js"></script>
 <script src="data/roads_chernarus.js"></script>
-<script src="app/router.js"></script>
+<script src="app/router.js?v=2"></script>
 <script src="app/marks_sync.js?v=1"></script>
-<script type="module" src="app/3d.js?v=9"></script>
+<script type="module" src="app/3d.js?v=10"></script>
 </body>
 </html>
