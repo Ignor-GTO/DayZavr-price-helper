@@ -2267,6 +2267,14 @@
     });
   });
 
+  // Часы в шапке: время компьютера. Следующий тик ставим на начало минуты, лишних пробуждений нет.
+  function tickClock() {
+    const d = new Date(), two = (n) => String(n).padStart(2, "0");
+    $("#tb-clock").textContent = `${two(d.getHours())}:${two(d.getMinutes())}`;
+    setTimeout(tickClock, 60000 - (Date.now() % 60000) + 20);
+  }
+  if ($("#tb-clock")) tickClock();
+
   $("#win-min")?.addEventListener("click", () => window.pywebview?.api?.minimize());
   $("#win-max")?.addEventListener("click", () => window.pywebview?.api?.toggle_max());
   $("#win-close")?.addEventListener("click", () => window.pywebview?.api?.close());

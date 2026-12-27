@@ -207,11 +207,14 @@ code { background: #1c1b1a; padding: 1px 4px; border-radius: 3px; }
 .rt-steps > div:hover { background: #241c18; }
 .rt-steps .rt-dir { font-size: 14px; width: 18px; text-align: center; flex: none; color: #ffd23c; }
 .rt-steps .rt-d { margin-left: auto; color: var(--mute); font-size: 11px; white-space: nowrap; }
-#top-tabs { display: flex; align-items: center; gap: 6px; padding: 5px 8px 5px 10px; background: #0e0f12; border-bottom: 1px solid #ff7a2f66; flex-shrink: 0; user-select: none; }
+#top-tabs { position: relative; display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 8px 10px 8px 12px; background: #0e0f12; border-bottom: 1px solid #ff7a2f66; flex-shrink: 0; user-select: none; }
 .tb-brand { display: flex; align-items: center; gap: 7px; font: 700 13px "Segoe UI", sans-serif; letter-spacing: .6px; color: #f3efe8; padding-right: 8px; }
 .tb-ico { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px; background: #141519; border: 1.5px solid #ff7a2f; color: #ff7a2f; font-weight: 800; font-size: 13px; }
 .tb-drag { flex: 1; align-self: stretch; min-width: 24px; }
 .tb-win { display: flex; gap: 4px; }
+/* Ровно по центру окна. Нажатия проходят насквозь: за часы окно тоже можно перетащить */
+#tb-clock { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  font: 700 24px/1 "Segoe UI", sans-serif; letter-spacing: 1px; color: #f3efe8; font-variant-numeric: tabular-nums; }
 .tb-win button { width: 28px; height: 26px; border: 1px solid #343230; border-radius: 5px; background: #141519; color: #d8d2ca; font: 600 12px "Segoe UI", sans-serif; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .tb-win button:hover { background: #241c18; color: #fff; }
 .tb-win button.cls:hover { background: #a83224; border-color: #ff7a2f; color: #fff; }
@@ -240,9 +243,12 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .sv-qr svg { display: block; width: 100%; height: 100%; }
 .sv-share-side { flex: 1; min-width: 0; }
 .sv-share-side .sv-actions { margin-top: 10px; }
+/* Узкое окно: по центру часы легли бы на вкладки, ставим их посередине свободного места */
+@media (max-width: 1040px) { #tb-clock { left: calc(50% + 182px); } }
 @media (max-width: 800px) {
   .sv-share { flex-direction: column; }
-  #top-tabs { flex-wrap: wrap; }
+  #top-tabs { flex-wrap: wrap; min-height: 0; padding: 5px 8px; }
+  #tb-clock { display: none; }
   #top-tabs .tb-win { display: none; }
   #top-tabs .tt { padding: 5px 8px; }
   .tb-drag { display: none; }
