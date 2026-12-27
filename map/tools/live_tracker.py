@@ -10,6 +10,7 @@ DayZ Live GPS Tracker — считывает 100-метровую сетку к�
 """
 import argparse
 import asyncio
+import functools
 import json
 import math
 import re
@@ -23,7 +24,7 @@ import base64
 import zlib
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 import winocr
 
 ROOT = Path(__file__).resolve().parent
@@ -36,6 +37,7 @@ STATE = {
     "x": None,
     "z": None,
     "heading": None,
+    "facing": False,      # True: heading прочитан по стрелке игрока, а не посчитан по пути
     "cell_px": None,
     "ts": 0.0,
     "err": "Ожидание мини-карты...",
@@ -665,6 +667,97 @@ def minimap_marker_center(im: Image.Image, center=None):
     return mx, my
 
 
+_ARROW_N = 48         # сторона нормированного вырезка со стрелкой
+_ARROW_R = 21.0       # радиус кольца в нём
+_ARROW_STEP = 3       # шаг перебора углов, градусов
+
+
+@functools.lru_cache(maxsize=1)
+def _arrow_templates():
+    """Стрелка игрока под всеми углами: яркий контур, полупрозрачная заливка. 0° смотрит вверх (север)."""
+    k, c = 4, _ARROW_N / 2.0
+    yy, xx = np.mgrid[0:_ARROW_N, 0:_ARROW_N] + 0.5
+    disk = np.hypot(xx - c, yy - c) < _ARROW_R * 0.76
+    shape = ((0.0, 0.62), (140.0, 0.65), (180.0, 0.17), (220.0, 0.65))   # угол от носа, доля радиуса кольца
+    rows = []
+    for deg in range(0, 360, _ARROW_STEP):
+        pts = [((c + math.sin(math.radians(deg + a)) * r * _ARROW_R) * k,
+                (c - math.cos(math.radians(deg + a)) * r * _ARROW_R) * k) for a, r in shape]
+        im = Image.new("L", (_ARROW_N * k, _ARROW_N * k), 0)
+        d = ImageDraw.Draw(im)
+        d.polygon(pts, fill=150)
+        d.line(pts + pts[:2], fill=255, width=int(1.9 * k), joint="curve")
+        v = np.asarray(im.resize((_ARROW_N, _ARROW_N), Image.Resampling.BOX), dtype=np.float32)[disk]
+        v = v - v.mean()
+        rows.append(v / np.linalg.norm(v))
+    return disk, np.stack(rows)
+
+
+def marker_heading(im: Image.Image, center=None) -> tuple[float | None, float]:
+    """Куда повёрнут игрок: угол стрелки внутри кольца на мини-карте и уверенность 0..1.
+    Стрелка верна и на месте, и задним ходом, а курс по пройденному пути там врёт."""
+    arr = np.asarray(im.convert("RGB")).astype(np.float32)
+    h, w = arr.shape[:2]
+    cx, cy = center if center else ((w - 1) / 2.0, (h - 1) / 2.0)
+    x0, y0 = int(cx) - 30, int(cy) - 30
+    if x0 < 0 or y0 < 0 or x0 + 61 > w or y0 + 61 > h:
+        return None, 0.0
+    cut = arr[y0:y0 + 61, x0:x0 + 61]
+    warm = np.clip(cut[:, :, 0] - cut[:, :, 2], 0, 255)
+    # Кольцо ищем перебором центра и радиуса: по нему узнаём и масштаб значка
+    yy, xx = np.mgrid[0:61, 0:61]
+    best = (0.0, cx - x0, cy - y0, 0.0)
+    for step, reach in ((2, 4), (1, 1)):          # сначала грубо, затем вокруг лучшего
+        _, bx, by, _ = best
+        for ry in range(-reach, reach + 1, step):
+            for rx in range(-reach, reach + 1, step):
+                px, py = bx + rx, by + ry
+                rad = (np.hypot(xx - px, yy - py) * 2 + 0.5).astype(int).ravel()
+                prof = np.bincount(rad, warm.ravel(), 64)[:52] / np.maximum(np.bincount(rad, minlength=64)[:52], 1)
+                i = int(np.argmax(prof[16:44])) + 16
+                if prof[i] > best[0]:
+                    best = (float(prof[i]), px, py, i / 2.0)
+    ring, px, py, rr = best
+    if ring < 90.0:
+        return None, 0.0
+    disk, rows = _arrow_templates()
+    src = Image.fromarray(warm)
+    k = rr / _ARROW_R
+    half = _ARROW_N / 2.0 * k
+    views = []
+    for oy in (-1.0, -0.5, 0.0, 0.5, 1.0):
+        for ox in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            left, top = px + 0.5 + ox - half, py + 0.5 + oy - half
+            v = np.asarray(src.transform((_ARROW_N, _ARROW_N), Image.Transform.AFFINE,
+                                         (k, 0, left, 0, k, top), Image.Resampling.BILINEAR))[disk]
+            v = v - v.mean()
+            views.append(v / max(1e-6, float(np.linalg.norm(v))))
+    score = (np.stack(views) @ rows.T).max(axis=0)
+    i = int(np.argmax(score))
+    a, b, c = score[i - 1], score[i], score[(i + 1) % len(score)]
+    den = a - 2 * b + c
+    shift = 0.5 * (a - c) / den if abs(den) > 1e-9 else 0.0
+    deg = (i + shift) * _ARROW_STEP % 360.0
+    return float(deg), float(b)
+
+
+class Facing:
+    """Последнее надёжное направление стрелки. Неуверенное чтение берём, только если оно рядом с прошлым."""
+
+    def __init__(self):
+        self.deg = None
+        self.at = 0.0
+
+    def update(self, deg: float | None, conf: float, now: float) -> float | None:
+        if self.deg is not None and now - self.at > 1.5:
+            self.deg = None
+        if deg is not None:
+            near = self.deg is not None and abs((deg - self.deg + 540.0) % 360.0 - 180.0) <= 40.0
+            if conf >= 0.72 or (conf >= 0.55 and near):
+                self.deg, self.at = deg, now
+        return self.deg
+
+
 def has_minimap_marker(im: Image.Image, center=None) -> bool:
     """На мини-карте значок игрока всегда в центре. На большой карте его там нет."""
     if minimap_marker_center(im, center) is not None:
@@ -808,9 +901,11 @@ async def tracker_loop(region: dict, interval: float):
     heading = None
     pending_h = None
     jump_buf = []  # кандидаты на прыжок: [(x, z)]
+    first_buf = []  # первые точки после включения, пока они не подтвердили друг друга
     prev_gray = None
     hist = []  # последние точки для скорости: [(t, x, z)]
     plan = ScanPlan()
+    face = Facing()
     full_at = 0.0         # когда снова читать строку большой карты
     lost_at = None        # с какого момента позиция не читается
 
@@ -825,6 +920,11 @@ async def tracker_loop(region: dict, interval: float):
                 if found is not None:
                     player = found
                 marker = found is not None or has_minimap_marker(im, player)
+                facing = face.update(*(marker_heading(im, player) if marker else (None, 0.0)), t0)
+                with STATE_LOCK:
+                    STATE["facing"] = facing is not None
+                    if facing is not None:
+                        STATE["heading"] = round(facing, 1)
                 # Один разбор на кадр. Раньше неудачный кадр разбирался дважды с тем же результатом.
                 plan.begin(t0)
                 x, z, cell, quality = await parse_minimap(im, cached_cell, prev, player, plan)
@@ -878,6 +978,16 @@ async def tracker_loop(region: dict, interval: float):
                             if z is None: z = part_z if part_z is not None else last_z + dz_m
                 prev_gray = cur_gray if marker else None
 
+                # Первую точку сверить не с чем: одна ошибка чтения ставила метку в чужой угол карты.
+                # Ждём, пока соседние кадры сойдутся.
+                if x is not None and z is not None and last_x is None:
+                    if first_buf and math.hypot(x - first_buf[-1][0], z - first_buf[-1][1]) > 40.0:
+                        first_buf = []
+                    first_buf.append((x, z))
+                    if len(first_buf) < (2 if quality >= 2 else 3):
+                        await asyncio.sleep(max(0.05, interval - (time.perf_counter() - t0)))
+                        continue
+
                 if x is not None and z is not None:
                     speed = 0.0
                     if last_x is not None:
@@ -930,18 +1040,19 @@ async def tracker_loop(region: dict, interval: float):
                                         heading = (heading + diff * 0.22 + 360.0) % 360.0
                                 hdg_x, hdg_z = x, z
                     last_x, last_z, last_t = x, z, t0
+                    shown = facing if facing is not None else heading
                     with STATE_LOCK:
                         STATE.update({
                             "ok": True,
                             "x": round(x, 1),
                             "z": round(z, 1),
-                            "heading": round(heading, 1) if heading is not None else None,
+                            "heading": round(shown, 1) if shown is not None else None,
                             "speed": round(speed, 2) if last_x is not None else 0,
                             "cell_px": round(cached_cell, 1) if cached_cell else None,
                             "ts": time.time(),
                             "err": None,
                         })
-                    h_str = f"  курс {heading:5.1f}°" if heading is not None else ""
+                    h_str = f"  курс {shown:5.1f}°" if shown is not None else ""
                     print(f"\r[GPS] X={x:7.1f}  Z={z:7.1f}{h_str}  ({(time.perf_counter()-t0)*1000:4.0f} мс)   ", end="", flush=True)
             except Exception as e:
                 with STATE_LOCK:

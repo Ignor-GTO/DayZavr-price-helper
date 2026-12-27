@@ -302,7 +302,7 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
   background: rgba(16, 18, 20, 0.9); color: #f3efe8;
   font-size: 12px; line-height: 1.35; pointer-events: none;
 }
-#update-live[hidden] { display: none; }
+#update-live[hidden], #update-live .bar[hidden] { display: none; }
 #update-live .bar { margin-top: 6px; height: 6px; border-radius: 4px; background: #2a3136; overflow: hidden; }
 #update-live .bar i { display: block; height: 100%; width: 0; background: #3fae62; }
 .rt-points { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }

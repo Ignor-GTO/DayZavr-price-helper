@@ -2014,24 +2014,22 @@ function disposeRoute3DObject(obj) {
   }
 }
 
-function disposeRoute3DGroup(group, keepMeshes = false) {
+function disposeRoute3DGroup(group) {
   if (!group) return;
   scene.remove(group);
   group.traverse((obj) => {
-    if (keepMeshes && obj.isMesh) return;
     disposeRoute3DObject(obj);
   });
 }
 
 function clearRoute3D() {
   route3D.pts = [];
-  route3DRes = null;
-  if (route3DGroup) { disposeRoute3DGroup(route3DGroup); route3DGroup = null; }
-  $('route-card').hidden = true;
-  updateTurnHint3D();
+  route3D.off = false;
+  wipeRoute3D();
   if (window.DZ_ROUTER) DZ_ROUTER.saveRoute(KEY, null);
 }
 function setRouteStart3D(x, z) {
+  dropHidden3D();
   route3D.fromMe = false;
   if (!route3D.pts.length) route3D.pts = [{ x, z }];
   else route3D.pts[0] = { x, z };
@@ -2044,29 +2042,65 @@ function routeFromMe3D(x, z) {
   else if (route3D.pts.length >= 2) route3D.pts[0] = me;
   else return;
   route3D.fromMe = true;
+  route3D.off = false;
   gps3D.routeAt = { x: me.x, z: me.z, t: performance.now() };
-  gps3D.arrived = false;
   rebuildRoute3D();
+}
+// Стереть маршрут с экрана: линия, маяки, карточка, подсказка в игре
+function wipeRoute3D() {
+  route3DRes = null;
+  if (route3DGroup) { disposeRoute3DGroup(route3DGroup); route3DGroup = null; }
+  $('route-card').hidden = true;
+  updateTurnHint3D();
+}
+// Num 5: убрать маршрут. Точки запоминаются, повторное нажатие строит его заново оттуда, где стоишь.
+function toggleRoute3D() {
+  if (route3D.pts.length < 2) { toast('Маршрута нет'); return; }
+  route3D.off = !route3D.off;
+  gps3D.reach = {};
+  if (gps3D.course) gps3D.course.wrongAt = 0;
+  if (!route3D.off && route3D.fromMe && gps3D.pos) routeFromMe3D(); else rebuildRoute3D();
+  toast(route3D.off ? 'Маршрут убран. Num 5 — построить снова' : 'Маршрут построен заново', 3000);
+}
+// Новый маршрут не должен собираться из точек убранного
+function dropHidden3D() {
+  if (route3D.off) { route3D.pts = []; route3D.off = false; }
+}
+// Доехал до точки — она исчезает: дальше ведём к следующей, после последней маршрут убирается целиком
+function dropReachedPoint3D() {
+  const R = window.DZ_ROUTER, P = route3D.pts;
+  if (!R || !gps3D.pos || P.length < 2) return false;
+  const [x, z] = gps3D.pos, now = performance.now();
+  const got = R.reachedNext(gps3D.reach, route3D, route3DRes, x, z, now);
+  if (!got) return false;
+  if (got === 'end') {
+    clearRoute3D();
+    toast('🏁 Вы прибыли', 5000);
+    return true;
+  }
+  route3D.pts = [{ x, z }, ...P.slice(2)];
+  route3D.fromMe = true;
+  gps3D.routeAt = { x, z, t: now };
+  rebuildRoute3D();
+  toast(`✓ Точка пройдена, осталось: ${P.length - 2}`, 3000);
+  return true;
 }
 // Пока едешь — старт маршрута следует за GPS, маршрут пересчитывается
 function followRouteFromMe3D() {
+  if (route3D.off || dropReachedPoint3D()) return;
   if (!route3D.fromMe || route3D.pts.length < 2 || !gps3D.pos) return;
   const [x, z] = gps3D.pos;
-  const end = route3D.pts[route3D.pts.length - 1];
-  if (!gps3D.arrived && Math.hypot(end.x - x, end.z - z) < 30) {
-    gps3D.arrived = true;
-    toast('🏁 Вы прибыли', 5000);
-  }
   const last = gps3D.routeAt, now = performance.now();
   const loc = route3DRes && window.DZ_ROUTER && DZ_ROUTER.locateOnRoute(route3DRes.pts, x, z);
   // Пока едем по линии, маршрут не пересчитываем: A* дорогой, а линия и так верная.
   if (loc && loc.off < 35) { updateRouteProgress3D(); return; }
-  if (last && now - last.t < 2500) return;
+  if (last && (now - last.t < 2500 || Math.hypot(x - last.x, z - last.z) < 15)) return;
   gps3D.routeAt = { x, z, t: now };
   route3D.pts[0] = { x, z };
   rebuildRoute3D();
 }
 function setRouteEnd3D(x, z) {
+  dropHidden3D();
   if (!route3D.pts.length && gps3D.pos) return routeFromMe3D(x, z);
   if (!route3D.pts.length) { route3D.pts = [{ x, z }]; toast('Укажите точку отправления (ПКМ → Маршрут отсюда)'); }
   else if (route3D.pts.length === 1) route3D.pts.push({ x, z });
@@ -2074,6 +2108,7 @@ function setRouteEnd3D(x, z) {
   rebuildRoute3D();
 }
 function addRouteVia3D(x, z) {
+  dropHidden3D();
   if (route3D.pts.length < 2) return setRouteEnd3D(x, z);
   route3D.pts.splice(route3D.pts.length - 1, 0, { x, z });
   rebuildRoute3D();
@@ -2106,8 +2141,9 @@ $('rt-points').onclick = (e) => {
 function rebuildRoute3D() {
   if (route3DGroup) { disposeRoute3DGroup(route3DGroup); route3DGroup = null; }
   const R = window.DZ_ROUTER;
-  if (!R || !route3D.pts.length || !W || !STEP) { route3DRes = null; $('route-card').hidden = true; updateTurnHint3D(); return; }
+  if (!R || !route3D.pts.length || !W || !STEP) { wipeRoute3D(); return; }
   R.saveRoute(KEY, route3D);
+  if (route3D.off) { wipeRoute3D(); return; }
   route3DGroup = new THREE.Group();
   // Маяки А / промежуточные / Б
   route3D.pts.forEach((pt, idx) => {
@@ -2144,27 +2180,31 @@ function rebuildRoute3D() {
     scene.add(route3DGroup);
     return;
   }
+  // Одна линия на весь маршрут, цвет дороги задан в вершинах. Пройденное скрывает setDrawRange:
+  // раньше каждые 8 метров создавалась своя линия на каждый отрезок, тысячи объектов.
+  const verts = [], cols = [], at = [];
+  let along = 0;
   for (const seg of res.segs) {
-    const verts = [];
-    for (let i = 0; i < seg.pts.length; i++) {
-      const [x1, z1] = seg.pts[i];
-      if (i > 0) {
-        const [x0, z0] = seg.pts[i - 1];
-        const d = Math.hypot(x1 - x0, z1 - z0);
-        const steps = Math.max(1, Math.ceil(d / 18));
-        for (let s = 1; s < steps; s++) {
-          const t = s / steps, xm = x0 + (x1 - x0) * t, zm = z0 + (z1 - z0) * t;
-          verts.push(xm, groundY(xm, zm) + 0.75, -zm);
-        }
-      }
-      verts.push(x1, groundY(x1, z1) + 0.75, -z1);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     const col = new THREE.Color(R.CLS_COLOR[seg.cls] || '#38bdf8');
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: col, depthTest: true }));
-    route3DGroup.add(line);
+    seg.pts.forEach(([x1, z1], i) => {
+      const [x0, z0] = i ? seg.pts[i - 1] : [x1, z1];
+      const d = Math.hypot(x1 - x0, z1 - z0), steps = i ? Math.max(1, Math.ceil(d / 18)) : 1;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
+        verts.push(x, groundY(x, z) + 0.75, -z);
+        cols.push(col.r, col.g, col.b);
+        at.push(along + d * t);
+      }
+      along += d;
+    });
   }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: true }));
+  line.userData.at = at;
+  route3DGroup.add(line);
+  route3DGroup.userData.line = line;
   scene.add(route3DGroup);
   $('rt-summary').hidden = true;
   $('rt-summary').innerHTML = '';
@@ -2181,59 +2221,18 @@ function rebuildRoute3D() {
 }
 
 let route3DAlong = 0;
-function trimRoutePts3D(pts, along) {
-  if (!pts || pts.length < 2 || !(along > 0)) return pts || [];
-  let acc = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i];
-    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    if (acc + len >= along) {
-      const t = Math.max(0, Math.min(1, (along - acc) / len));
-      return [{ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, cls: b.cls }, ...pts.slice(i)];
-    }
-    acc += len;
-  }
-  return [pts[pts.length - 1]];
-}
 function updateRouteProgress3D() {
-  const R = window.DZ_ROUTER;
-  if (!route3DRes || !gps3D.pos || !R || !route3DGroup) { updateTurnHint3D(); return; }
+  const R = window.DZ_ROUTER, line = route3DGroup && route3DGroup.userData.line;
+  if (!route3DRes || !gps3D.pos || !R || !line) return;
   const loc = R.locateOnRoute(route3DRes.pts, gps3D.pos[0], gps3D.pos[1]);
   const along = loc && loc.off < 45 ? loc.along : 0;
-  if (Math.abs(along - route3DAlong) < 8 && !(along === 0 && route3DAlong !== 0)) {
-    updateTurnHint3D();
-    return;
-  }
+  if (Math.abs(along - route3DAlong) < 8 && !(along === 0 && route3DAlong !== 0)) return;
   route3DAlong = along;
-  const prev = route3DGroup;
-  const keep = [];
-  prev.traverse((obj) => { if (obj.isMesh) keep.push(obj); });
-  const next = new THREE.Group();
-  keep.forEach((mesh) => next.add(mesh));
-  const pts = trimRoutePts3D(route3DRes.pts, along);
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i];
-    const d = Math.hypot(b.x - a.x, b.z - a.z);
-    const steps = Math.max(1, Math.ceil(d / 18));
-    const verts = [];
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
-      verts.push(x, groundY(x, z) + 0.75, -z);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    const col = new THREE.Color(R.CLS_COLOR[b.cls] || '#38bdf8');
-    next.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: col, depthTest: true })));
-  }
-  disposeRoute3DGroup(prev, true);
-  route3DGroup = next;
-  scene.add(route3DGroup);
-  const left = Math.max(0, route3DRes.dist - along);
-  if (along > 0) {
-    $('rt-summary').hidden = true;
-    $('rt-summary').innerHTML = '';
-  }
-  updateTurnHint3D();
+  const at = line.userData.at;
+  let lo = 0, hi = at.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (at[m] < along) lo = m + 1; else hi = m; }
+  const from = Math.max(0, lo - 1);
+  line.geometry.setDrawRange(from, at.length - from);
 }
 $('rt-car').onclick = () => { route3D.mode = 'car'; rebuildRoute3D(); };
 $('rt-foot').onclick = () => { route3D.mode = 'foot'; rebuildRoute3D(); };
@@ -2645,7 +2644,7 @@ function animate() {
 // ---------- Live GPS в 3D (из tools/live_tracker.py) ----------
 const GPS_URL_3D = '/pos';
 const REMOTE_3D = !['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
-const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, arrived: false, course: null, target: null, disp: null };
+const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, reach: {}, course: null, target: null, disp: null };
 
 function routeTrip3D() {
   const R = window.DZ_ROUTER;
@@ -2686,7 +2685,8 @@ function updateTurnHint3D() {
   if (box) box.hidden = true;
   const R = window.DZ_ROUTER;
   const pos = gps3D.disp || gps3D.pos;
-  const turn = R && route3DRes && pos && gps3D.on ? R.nextTurn(route3DRes.pts, pos[0], pos[1]) : null;
+  const turn = R && route3DRes && pos && gps3D.on
+    ? R.wrongWay(gps3D.course, route3DRes.pts, pos[0], pos[1], performance.now()) || R.nextTurn(route3DRes.pts, pos[0], pos[1]) : null;
   const show = !!(turn && turn.off <= 45 && turn.dist <= 100);
   const trip = routeTrip3D();
   const sum = $('rt-summary');
@@ -2790,10 +2790,11 @@ function updateGpsUi3D() {
 }
 
 async function pollGps3D() {
-  if (!gps3D.on) return;
+  if (!gps3D.on || gps3D.busy) return;   // ответ ещё в пути: очередь запросов не копим
+  gps3D.busy = true;
   try {
     const r = await fetch(GPS_URL_3D, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) { await r.arrayBuffer(); throw new Error('HTTP ' + r.status); }
     const d = await r.json();
     gps3D.errShown = false;
     if (d.ok && typeof d.x === 'number' && typeof d.z === 'number') {
@@ -2817,10 +2818,9 @@ async function pollGps3D() {
       gps3D.pos = [d.x, d.z];
       if (window.DZ_ROUTER) {
         if (!gps3D.course) gps3D.course = DZ_ROUTER.createCourse();
-        DZ_ROUTER.noteCourse(gps3D.course, d.x, d.z, typeof d.heading === 'number' ? d.heading : null, performance.now(), route3DRes && route3DRes.pts);
+        DZ_ROUTER.noteCourse(gps3D.course, d.x, d.z, typeof d.heading === 'number' ? d.heading : null, performance.now(), route3DRes && route3DRes.pts, d.facing);
       }
       if (!gps3D.disp) stepGps3D(0.016);
-      updateTurnHint3D();
       followRouteFromMe3D();
       if (!route3D.fromMe) updateRouteProgress3D();
     }
@@ -2829,6 +2829,8 @@ async function pollGps3D() {
       gps3D.errShown = true;
       toast('Live GPS не отвечает — нажми 📡 Live GPS ещё раз', 4500);
     }
+  } finally {
+    gps3D.busy = false;
   }
 }
 
@@ -2865,12 +2867,13 @@ function toggleGps3D() {
 async function pollCmds3D() {
   try {
     const r = await fetch('/api/cmds', { cache: 'no-store' });
-    if (!r.ok) { if (appCmds !== true) appCmds = false; return; }
+    if (!r.ok) { await r.arrayBuffer(); if (appCmds !== true) appCmds = false; return; }
     appCmds = true;
     const d = await r.json();
     for (const c of (d.cmds || [])) {
       if (c === 'map_side') $('hud').classList.toggle('collapsed');
       else if (c === 'map_gps') $('gps-toggle')?.click();
+      else if (c === 'map_route') toggleRoute3D();
       else if (c === 'map_follow') $('gps-follow')?.click();
     }
   } catch {

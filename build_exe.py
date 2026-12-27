@@ -1,9 +1,9 @@
 """Сборка единого автономного exe/DayZavrPrices.exe (Цены + 2D/3D карта + Live GPS).
 
 1. PyInstaller собирает --onefile --noconsole EXE (~30 МБ) со всеми Python-зависимостями.
-2. Все файлы карты (index.html, 3d.html, app/, img/, tiles/, data/) упаковываются в ZIP
-   и дописываются в конец самого EXE.
-3. При запуске EXE читает карту напрямую из приклеенного ZIP без распаковки на диск.
+2. Все файлы карты (index.html, 3d.html, app/, img/, tiles/, data/) вставляются внутрь EXE,
+   перед архивом PyInstaller (почему не в конец — см. mappack.py).
+3. При запуске EXE читает карту напрямую из себя без распаковки на диск.
 """
 from __future__ import annotations
 
@@ -12,15 +12,16 @@ import shutil
 import subprocess
 import sys
 import time
-import zipfile
 from pathlib import Path
+
+import mappack
 
 ROOT = Path(__file__).resolve().parent
 OUT_EXE = ROOT / "exe" / "DayZavrPrices.exe"
 BUILD_DIR = ROOT / "_build_exe"
 MAP_DIR = ROOT / "map"
 
-# Расширения, которые уже сжаты — кладём ZIP_STORED для максимальной скорости
+# Расширения, которые уже сжаты — кладём как есть
 STORED_EXT = {".webp", ".png", ".jpg", ".jpeg", ".glb", ".woff2", ".gz", ".zip"}
 SKIP_DIRS = {"tools", "__pycache__"}
 
@@ -93,47 +94,37 @@ def build_pyinstaller() -> Path:
     return exe
 
 
-def append_map_zip(base_exe: Path, out_exe: Path) -> None:
-    out_exe.parent.mkdir(parents=True, exist_ok=True)
-    tmp_zip = BUILD_DIR / "map.zip"
-
-    print("[2/3] Упаковка карты (2D + 3D) в ZIP...")
-    t0 = time.perf_counter()
-    count = 0
-    with zipfile.ZipFile(tmp_zip, "w", allowZip64=True) as zf:
-        for dirpath, dirnames, filenames in os.walk(MAP_DIR):
-            rel_dir = Path(dirpath).relative_to(MAP_DIR)
-            # Пропускаем tools/ и __pycache__/
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-            if rel_dir.parts and rel_dir.parts[0] in SKIP_DIRS:
+def map_files():
+    for dirpath, dirnames, filenames in os.walk(MAP_DIR):
+        # Пропускаем tools/ и __pycache__/
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in filenames:
+            if fn.endswith((".bat", ".pyc", ".py")):
                 continue
-            for fn in filenames:
-                if fn.endswith((".bat", ".pyc", ".py")):
-                    continue
-                fp = Path(dirpath) / fn
-                arc = "map/" + fp.relative_to(MAP_DIR).as_posix()
-                comp = zipfile.ZIP_STORED if fp.suffix.lower() in STORED_EXT else zipfile.ZIP_DEFLATED
-                zf.write(fp, arc, compress_type=comp)
-                count += 1
-    print(f"      Упаковано {count} файлов за {time.perf_counter() - t0:.1f} с ({tmp_zip.stat().st_size / 1048576:.1f} МБ)")
+            fp = Path(dirpath) / fn
+            yield fp.relative_to(MAP_DIR).as_posix(), fp, fp.suffix.lower() not in STORED_EXT
 
-    print(f"[3/3] Склейка в {out_exe}...")
-    with open(out_exe, "wb") as out:
-        with open(base_exe, "rb") as f_exe:
-            shutil.copyfileobj(f_exe, out, length=4 * 1024 * 1024)
-        with open(tmp_zip, "rb") as f_zip:
-            shutil.copyfileobj(f_zip, out, length=4 * 1024 * 1024)
 
-    # Проверка, что Python откроет приклеенный ZIP внутри EXE
-    with zipfile.ZipFile(out_exe, "r") as zf:
-        assert "map/index.html" in zf.namelist(), "map/index.html не найден в EXE"
-        assert "map/3d.html" in zf.namelist(), "map/3d.html не найден в EXE"
+def insert_map(base_exe: Path, out_exe: Path) -> None:
+    out_exe.parent.mkdir(parents=True, exist_ok=True)
+    print("[2/3] Упаковка карты (2D + 3D) внутрь EXE...")
+    t0 = time.perf_counter()
+    count = mappack.build(base_exe, map_files(), out_exe)
+    print(f"      Упаковано {count} файлов за {time.perf_counter() - t0:.1f} с")
+
+    print("[3/3] Проверка...")
+    pack = mappack.Pack(out_exe)
+    try:
+        for name in ("index.html", "3d.html", "app/map.js"):
+            assert pack.read(name) == (MAP_DIR / name).read_bytes(), f"{name} читается из EXE неверно"
+    finally:
+        pack.close()
     print(f"Готово! {out_exe} ({out_exe.stat().st_size / 1048576:.1f} МБ)")
 
 
 def main() -> None:
     base_exe = build_pyinstaller()
-    append_map_zip(base_exe, OUT_EXE)
+    insert_map(base_exe, OUT_EXE)
     shutil.rmtree(BUILD_DIR, ignore_errors=True)
 
 

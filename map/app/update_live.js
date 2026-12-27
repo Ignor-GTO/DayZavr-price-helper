@@ -2,34 +2,28 @@
 (function () {
   const box = document.getElementById("update-live");
   if (!box) return;
+  box.innerHTML = '<div></div><div class="bar"><i></i></div>';
+  const [line, bar] = box.children, fill = bar.firstChild;
+  let shown = "", hideAt = 0;
   async function tick() {
+    let next = 3000;   // пока ничего не скачивается, спрашиваем редко
     try {
       const r = await fetch("/api/update", { cache: "no-store" });
-      if (!r.ok) throw new Error("нет статуса");
+      if (!r.ok) { await r.arrayBuffer(); throw new Error("нет статуса"); }
       const d = await r.json();
-      const text = (d && d.text) || "";
-      if (!text) {
-        box.hidden = true;
-        return;
+      const text = d.text || "", busy = typeof d.pct === "number" && !d.ready;
+      if (text !== shown) {
+        shown = text;
+        line.textContent = text;
+        hideAt = busy ? 0 : Date.now() + 20000;   // итог висит 20 секунд и карту не закрывает
       }
-      box.hidden = false;
-      const pct = typeof d.pct === "number" ? Math.max(0, Math.min(100, d.pct)) : null;
-      box.innerHTML = "";
-      const line = document.createElement("div");
-      line.textContent = text;
-      box.appendChild(line);
-      if (pct !== null) {
-        const bar = document.createElement("div");
-        bar.className = "bar";
-        const fill = document.createElement("i");
-        fill.style.width = pct + "%";
-        bar.appendChild(fill);
-        box.appendChild(bar);
-      }
+      bar.hidden = !busy;
+      if (busy) { fill.style.width = Math.max(0, Math.min(100, d.pct)) + "%"; next = 700; }
+      box.hidden = !text || (hideAt > 0 && Date.now() > hideAt);
     } catch (e) {
       box.hidden = true;
     }
+    setTimeout(tick, next);
   }
   tick();
-  setInterval(tick, 500);
 })();

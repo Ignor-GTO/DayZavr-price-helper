@@ -171,10 +171,10 @@
       putGoal(eB.v, conn + (1 - eB.t) * eB.len / sp(eB.cls));
     }
 
-    const gScore = new Float64Array(V).fill(Infinity);
-    const prev = new Int32Array(V).fill(-1);
-    const prevCls = new Uint8Array(V);
-    const closed = new Uint8Array(V);
+    // Массивы на 60 тысяч узлов одни на все расчёты: новые на каждый маршрут — это мегабайт мусора
+    const w = g.work || (g.work = { gScore: new Float64Array(V), prev: new Int32Array(V), prevCls: new Uint8Array(V), closed: new Uint8Array(V) });
+    const gScore = w.gScore.fill(Infinity), prev = w.prev.fill(-1);
+    const prevCls = w.prevCls.fill(0), closed = w.closed.fill(0);
     const heap = new MinHeap();
     for (const eA of eAs) {
       const conn = Math.sqrt(eA.d2) / OFF_ROAD_SPEED;
@@ -462,6 +462,38 @@
     best.total = along;
     return best;
   }
+  // Доехал ли игрок до следующей точки маршрута (pts[1]). seen хранит наблюдение за ней между вызовами.
+  // Ответ: 'next' — пройдена ближайшая точка, 'end' — приехали в конец, иначе ''.
+  // Конец при непройденных точках засчитываем, только если игрок и по линии уже в конце:
+  // в кольцевом маршруте конец лежит рядом со стартом.
+  const REACH = 30;          // м: промежуточная точка достигнута
+  const REACH_END = 60;      // м: конец маршрута достигнут
+  const REACH_HOLD = 700;    // мс рядом с точкой: одиночный сбой координат её не снимет
+  function reachedNext(seen, route, res, x, z, now) {
+    const pt = route.pts[1], end = route.pts[route.pts.length - 1];
+    if (!pt) return '';
+    if (seen.pt !== pt || seen.end !== end) Object.assign(seen, { pt, end, near: 0, nearEnd: 0, min: Infinity, away: false });
+    const d = Math.hypot(pt.x - x, pt.z - z), dEnd = Math.hypot(end.x - x, end.z - z);
+    if (d > (pt === end ? REACH_END : REACH) + 30) seen.away = true;
+    // Маршрут не «от меня» могли строить, уже стоя в точке: снимаем её, только если к ней приехали.
+    if (!route.fromMe && !seen.away) return '';
+    const me = res && (dEnd <= REACH_END || d < 200) ? locateOnRoute(res.pts, x, z) : null;
+    if (dEnd <= REACH_END && (pt === end || (me && me.total - me.along < REACH_END * 2))) {
+      if (!seen.nearEnd) seen.nearEnd = now;
+      if (now - seen.nearEnd >= REACH_HOLD) return 'end';
+    } else seen.nearEnd = 0;
+    if (pt === end) return '';
+    if (d <= REACH) {
+      if (!seen.near) seen.near = now;
+      return now - seen.near >= REACH_HOLD ? 'next' : '';
+    }
+    seen.near = 0;
+    seen.min = Math.min(seen.min, d);
+    // Промежуточная точка в стороне от дороги: проехал рядом и уже едешь дальше по линии.
+    if (seen.min > 120 || d < seen.min + 25 || !me) return '';
+    const at = locateOnRoute(res.pts, pt.x, pt.z);
+    return at && me.off < 35 && me.along > at.along + 25 ? 'next' : '';
+  }
   function turnAt(pts, i) {
     let a = i - 1;
     while (a > 0 && Math.hypot(pts[i].x - pts[a].x, pts[i].z - pts[a].z) < 25) a--;
@@ -496,10 +528,44 @@
     }
     return null;
   }
-  function createCourse() {
-    return { shown: null, arrow: null, target: null, speed: 0, px: null, pz: null, pt: 0 };
+  function pointAlong(pts, along) {
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len > 0 && acc + len >= along) {
+        const t = Math.max(0, (along - acc) / len);
+        return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+      }
+      acc += len;
+    }
+    return pts[pts.length - 1];
   }
-  function noteCourse(course, x, z, heading, now, routePts) {
+  // Игрок дольше двух секунд едет или смотрит против маршрута: пора развернуться.
+  // Сверяем с точкой в 45 м впереди по линии: после пересчёта маршрут начинается коротким съездом вбок,
+  // и направление одного этого отрезка ничего не говорит. Счёт времени пересчёт тоже переживает.
+  function wrongWay(course, pts, x, z, now) {
+    if (!course || course.target == null || !(course.facing || course.speed > 2.5)) return null;
+    const loc = locateOnRoute(pts, x, z);
+    if (!loc || loc.off > (course.wrongAt ? 90 : 35)) return null;
+    const to = pointAlong(pts, loc.along + 45);
+    const wrong = loc.total - loc.along >= 40
+      && Math.abs(angDelta(course.target, headingOf({ x, z }, to))) >= 115
+      && Math.abs(angDelta(course.target, loc.heading)) >= 75;
+    if (!wrong) {
+      // короткий сбой стрелки подсказку не сбрасывает
+      if (course.wrongAt && now - course.wrongSeen > 600) course.wrongAt = 0;
+      if (!course.wrongAt || now - course.wrongAt < 2000) return null;
+    } else {
+      course.wrongSeen = now;
+      if (!course.wrongAt) course.wrongAt = now;
+    }
+    return now - course.wrongAt >= 2000 ? { ang: 180, text: 'Развернитесь', dist: 0, off: 0 } : null;
+  }
+  function createCourse() {
+    return { shown: null, arrow: null, target: null, facing: false, wrongAt: 0, wrongSeen: 0, speed: 0, px: null, pz: null, pt: 0 };
+  }
+  // facing: heading прочитан по стрелке игрока в игре. Он верен всегда: на месте, задним ходом, против маршрута.
+  function noteCourse(course, x, z, heading, now, routePts, facing) {
     if (course.px != null) {
       const dt = Math.max(0.05, (now - course.pt) / 1000);
       const inst = Math.hypot(x - course.px, z - course.pz) / dt;
@@ -507,9 +573,12 @@
     }
     course.px = x; course.pz = z; course.pt = now;
     let target = typeof heading === 'number' ? heading : null;
-    if (routePts && routePts.length > 1 && course.speed > 2) {
+    course.facing = !!facing && target != null;
+    if (course.facing) { course.target = target; return; }
+    // Стрелку не видно, курс посчитан по пути. Линией маршрута его уточняем, но не разворачиваем.
+    if (target != null && routePts && routePts.length > 1 && course.speed > 2) {
       const loc = locateOnRoute(routePts, x, z);
-      if (loc && loc.off < 28) target = loc.heading;
+      if (loc && loc.off < 28 && Math.abs(angDelta(target, loc.heading)) < 60) target = loc.heading;
     }
     if (typeof target === 'number' && (course.speed > 2.2 || course.target == null)) course.target = target;
   }
@@ -520,11 +589,11 @@
       return course;
     }
     const da = angDelta(course.arrow, course.target);
-    course.arrow = (course.arrow + da * (1 - Math.exp(-dt / 0.28)) + 360) % 360;
-    if (course.speed < 2) return course;
+    course.arrow = (course.arrow + da * (1 - Math.exp(-dt / (course.facing ? 0.15 : 0.28))) + 360) % 360;
+    if (course.speed < 2 && !course.facing) return course;
     const d = angDelta(course.shown, course.target);
     if (Math.abs(d) < 4.5) return course;
-    course.shown = (course.shown + d * (1 - Math.exp(-dt / 1.15)) + 360) % 360;
+    course.shown = (course.shown + d * (1 - Math.exp(-dt / (course.facing ? 0.5 : 1.15))) + 360) % 360;
     return course;
   }
 
@@ -552,6 +621,6 @@
 
   window.DZ_ROUTER = {
     findRoute, fmtDist, fmtTime, loadSaved, saveRoute, CLS_COLOR,
-    locateOnRoute, nextTurn, createCourse, noteCourse, stepCourse, TURN_DEG, turnArrowSvg,
+    locateOnRoute, reachedNext, nextTurn, wrongWay, createCourse, noteCourse, stepCourse, TURN_DEG, turnArrowSvg,
   };
 })();

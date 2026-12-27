@@ -27,14 +27,10 @@ from tkinter import filedialog
 import traceback
 from pathlib import Path
 
-# Установщик нельзя запускать после import map_bridge: карта открывает exe как ZIP,
-# и Windows тогда не даёт подменить файл программы.
-if len(sys.argv) >= 3 and sys.argv[1] in ("--finish-update", "--restart-after"):
+# Установщик запускаем до import map_bridge: карта читает файлы из exe, и Windows тогда не даёт подменить файл программы.
+if len(sys.argv) >= 3 and sys.argv[1] == "--finish-update":
     import updater
-    if sys.argv[1] == "--finish-update":
-        updater.finish_update(int(sys.argv[2]))
-    else:
-        updater.relaunch_after(int(sys.argv[2]))
+    updater.finish_update(int(sys.argv[2]))
     sys.exit(0)
 
 try:
@@ -55,12 +51,14 @@ KEYS = {"cursor": [66, "F8"], "center": [67, "F9"], "auto": [68, "F10"], "panel"
         "sync": [65, "F7"],
         "map_gps": [79, "Num 1", True], "map_follow": [80, "Num 2", True],
         "map_rot": [81, "Num 3", True], "map_side": [75, "Num 4", True],
+        "map_route": [76, "Num 5", True],
         "map_zin": [78, "Num +", True],
         "map_zout": [74, "Num -", True]}
 KEY_TITLES = {"cursor": "Предмет под курсором", "center": "Предмет на земле",
               "auto": "Автоанализ вкл/выкл", "panel": "Открыть/закрыть меню", "sync": "Обновить цены",
               "map_gps": "Карта: GPS вкл/выкл", "map_follow": "Карта: Следить",
               "map_rot": "Карта: Курс", "map_side": "Карта: Свернуть панель",
+              "map_route": "Карта: Убрать/вернуть маршрут",
               "map_zin": "Карта: Приблизить",
               "map_zout": "Карта: Отдалить"}
 
@@ -1181,6 +1179,7 @@ class App:
                                    anchor="w", justify="left", wraplength=wrap)
         self.lbl_update.pack(fill="x", pady=(3, 0))
         self.update_win = None
+        self.update_msg, self.update_ask, self.update_job = (), False, None
         self.button(st, "Выключить программу", self.quit, fg=ACC,
                     anchor="w").pack(fill="x", pady=(3, 0))
         self.btn_wipe = self.button(st, WIPE_TEXT, self.wipe, fg=MUTE, anchor="w")
@@ -1549,7 +1548,7 @@ class App:
                     self.show_nav_maneuver(man)
                     if man:
                         self.draw_nav_arrow(drawn[2])
-                        self.nav_dist.config(text=f"{drawn[3]} м")
+                        self.nav_dist.config(text="сейчас" if drawn[4] == "Развернитесь" and not drawn[3] else f"{drawn[3]} м")
                         self.nav_text.config(text=drawn[4])
                     ride = run if mode == "foot" else car
                     self.draw_nav_line(pct, left, ride, run, walk, mode)
@@ -1705,6 +1704,8 @@ class App:
 
     def sync_loop(self):
         """Фоновый поток: раз в минуту забирает общую таблицу."""
+        self.sync_now.wait(4)   # сначала панель и карта: сохранённые цены уже загружены
+        self.sync_now.clear()
         while True:
             if self.cfg["shared"]:
                 now = self.shared_rows
@@ -2184,7 +2185,8 @@ class App:
         d.line((14, 43, 36, 43), fill=OK, width=5)
         if map_bridge:
             map_bridge.start_server()
-            map_bridge.open_map()
+            # Windows проверяет большой exe перед запуском окна карты, панель этого не ждёт
+            threading.Thread(target=map_bridge.open_map, daemon=True).start()
         self.tray = pystray.Icon("DayZavrPrices", img, "DayzHelper — цены и карта", pystray.Menu(
             pystray.MenuItem("Настройки", lambda: self.q.put("menu"), default=True),
             pystray.MenuItem("Открыть карту (2D / 3D)", lambda: map_bridge and map_bridge.open_map()),
@@ -2308,7 +2310,7 @@ class App:
                 elif isinstance(cmd, tuple) and cmd[0] == "key":
                     self.take_key(*cmd[1:])
                 elif isinstance(cmd, tuple) and cmd[0] == "update":
-                    self.show_update(cmd[1], cmd[2])
+                    self.show_update(*cmd[1:])
                 elif isinstance(cmd, tuple):
                     self.take_shared(*cmd[1:])
                 elif cmd == "panel":
@@ -2326,7 +2328,7 @@ class App:
                         self.set_tab("settings")
                     else:
                         self.show_panel()
-                elif cmd in ("map_gps", "map_follow", "map_rot", "map_side", "map_zin", "map_zout"):
+                elif cmd in ("map_gps", "map_follow", "map_rot", "map_side", "map_route", "map_zin", "map_zout"):
                     if map_bridge:
                         map_bridge.push_cmd(cmd)
                 elif cmd == "check_update":
@@ -2530,16 +2532,14 @@ class App:
         self.hide_job = self.root.after(self.cfg["popup_s"] * 1000, self.win.withdraw)
 
     def restart_for_update(self):
-        """Закрыть программу и запустить снова, чтобы скачанное обновление установилось."""
-        import updater
+        """Закрыть программу: установщик дождётся выхода, подменит exe и запустит его снова."""
         try:
-            subprocess.Popen(
-                [sys.executable, "--restart-after", str(os.getpid())],
-                close_fds=True,
-                env=updater.child_env(),
-            )
+            import updater
+            updater.release_and_install()
         except Exception:
             log(traceback.format_exc())
+            self.show_update("Не удалось начать установку. Она пройдёт при следующем запуске.", None)
+            return
         self.quit()
 
     def quit(self):
@@ -2571,32 +2571,57 @@ class App:
             map_bridge.set_update("")
         self.start_tray()
         threading.Thread(target=self.sync_loop, daemon=True).start()
-        threading.Thread(target=self.check_update, daemon=True).start()
+        # Обновление качается сотнями мегабайт: пусть запуск сначала закончится
+        self.root.after(20000, lambda: threading.Thread(target=self.check_update, daemon=True).start())
         threading.Thread(target=self.watch_show, daemon=True).start()
+        threading.Thread(target=self.clean_leftovers, daemon=True).start()
         self.root.mainloop()
 
-    def show_update(self, text, pct=None):
-        """Показать ход обновления на панели, на карте и в отдельном окне."""
+    def clean_leftovers(self):
+        """Старые временные папки убираем, когда запуск уже позади и диск свободен."""
+        time.sleep(45)
         try:
-            self.lbl_update.config(text=text)
+            import updater
+            updater.cleanup()
         except Exception:
-            pass
+            log(traceback.format_exc())
+
+    def show_update(self, text, pct=None, ready=False, manual=False):
+        """Показать ход обновления: строка в меню, полоска на карте и отдельное окно."""
+        self.lbl_update.config(text=text)
         if map_bridge:
-            try:
-                map_bridge.set_update(text, pct)
-            except Exception:
-                pass
+            map_bridge.set_update(text, pct, ready)
         if not text:
             return
-        if self.update_win is None or not self.update_win.alive():
-            import updater
-            self.update_win = updater.UpdateDialog(self.root, allow_hide=True, on_restart=self.restart_for_update)
-        self.update_win.set(text, pct)
-        if "скачано" in text and self.tray:
+        news = ready and self.update_msg[2:3] != (True,)
+        self.update_msg = (text, pct, ready)
+        # Загрузка в фоне идёт молча. Окно — если проверку просили или пора перезапускать.
+        self.update_ask = self.update_ask or manual or news
+        self.update_window()
+        if news and self.tray:
             try:
                 self.tray.notify(text, "DayzHelper — цены и карта")
             except Exception:
                 pass
+
+    def update_window(self):
+        """Посреди игры окно не выскакивает: ждём, пока человек из неё выйдет или откроет меню."""
+        if self.update_job:
+            self.root.after_cancel(self.update_job)
+            self.update_job = None
+        if not self.update_ask:
+            return
+        shown = self.update_win is not None and self.update_win.alive()
+        if not shown and game_rect() and not self.interactive:
+            self.update_job = self.root.after(1500, self.update_window)
+            return
+        if not shown:
+            import updater
+            self.update_win = updater.UpdateDialog(self.root, on_restart=self.restart_for_update)
+        elif self.update_win.hidden and self.update_msg[2] and not self.update_win.ready and game_rect():
+            self.update_job = self.root.after(1500, self.update_window)
+            return
+        self.update_win.set(*self.update_msg)
 
     def check_update(self, manual=False):
         with self.update_lock:
@@ -2607,11 +2632,11 @@ class App:
                 busy = False
         if busy:
             if manual:
-                self.q.put(("update", "Проверка обновлений уже идёт…", None))
+                self.q.put(("update", *(self.update_msg or ("Проверка обновлений уже идёт…", None, False)), True))
             return
 
-        def report(text, pct=None):
-            self.q.put(("update", text, pct))
+        def report(text, pct=None, ready=False):
+            self.q.put(("update", text, pct, ready, manual))
 
         try:
             import updater
@@ -2619,7 +2644,7 @@ class App:
         except Exception:
             log(traceback.format_exc())
             if manual:
-                self.q.put(("update", "Не удалось проверить обновления.", None))
+                self.q.put(("update", "Не удалось проверить обновления.", None, False, True))
         finally:
             self.update_busy = False
 
@@ -2670,6 +2695,6 @@ if __name__ == "__main__":
         log(traceback.format_exc())
         try:
             import tkinter.messagebox as mb
-            mb.showerror("DayzHelper", "Ошибка запуска, подробности в log.txt")
+            mb.showerror("DayzHelper", f"Программа не запустилась. Подробности в файле:\n{LOG}")
         except Exception:
             pass

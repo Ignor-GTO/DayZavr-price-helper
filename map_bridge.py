@@ -1,7 +1,7 @@
 """Встроенный сервер 2D/3D карты и Live GPS для единого DayZavrPrices.exe.
 
-В собранном EXE файлы карты приклеены в конец самого EXE как ZIP-архив (map/...),
-и отдаются браузеру напрямую из памяти без распаковки на диск.
+В собранном EXE файлы карты лежат внутри самого EXE (см. mappack.py)
+и отдаются браузеру напрямую, без распаковки на диск.
 При запуске из исходников файлы берутся из папки ./map/.
 """
 from __future__ import annotations
@@ -20,7 +20,6 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
-import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -31,11 +30,21 @@ _ROOT = Path(__file__).resolve().parent
 if str(_ROOT / "map" / "tools") not in sys.path:
     sys.path.insert(0, str(_ROOT / "map" / "tools"))
 
-import live_tracker as lt  # noqa: E402
+lt = None
 
-# В собранном EXE сохраняем выбранную область мини-карты рядом с EXE
-if getattr(sys, "frozen", False):
-    lt.CFG_PATH = Path(sys.executable).resolve().parent / "live_tracker.json"
+
+def _load_tracker() -> None:
+    global lt
+    import live_tracker
+    lt = live_tracker
+    # В собранном EXE сохраняем выбранную область мини-карты рядом с EXE
+    if getattr(sys, "frozen", False):
+        lt.CFG_PATH = Path(sys.executable).resolve().parent / "live_tracker.json"
+
+
+# Окну карты GPS не нужен: без него оно не тянет numpy и распознавание (0,3 с и десятки МБ памяти)
+if "--map-window" not in sys.argv:
+    _load_tracker()
 
 _MIME_EXTRA = {
     ".js": "application/javascript; charset=utf-8",
@@ -56,16 +65,28 @@ _MIME_EXTRA = {
 
 
 class _AssetStore:
-    """Читает файлы карты либо из ZIP в конце EXE, либо из папки ./map/."""
+    """Читает файлы карты либо из самого EXE, либо из папки ./map/.
+
+    EXE открывается при первом обращении: процессам без сервера он не нужен.
+    """
 
     def __init__(self) -> None:
-        self._zf: zipfile.ZipFile | None = None
+        self._pack = None
         self._lock = threading.Lock()
-        self._dir: Path | None = None
-        if getattr(sys, "frozen", False) and zipfile.is_zipfile(sys.executable):
-            self._zf = zipfile.ZipFile(sys.executable, "r")
-        else:
-            self._dir = _ROOT / "map"
+        self._dir = None if getattr(sys, "frozen", False) else _ROOT / "map"
+
+    def _open(self):
+        with self._lock:
+            if self._pack is None:
+                import mappack
+                self._pack = mappack.Pack(Path(sys.executable))
+            return self._pack
+
+    def close(self) -> None:
+        with self._lock:
+            if self._pack is not None:
+                self._pack.close()
+                self._pack = None
 
     def read(self, rel_path: str) -> bytes | None:
         rel = rel_path.lstrip("/")
@@ -77,25 +98,17 @@ class _AssetStore:
             return None
         clean = "/".join(parts)
 
-        if self._zf is not None:
-            key = "map/" + clean
-            with self._lock:
-                try:
-                    return self._zf.read(key)
-                except KeyError:
-                    return None
-        if self._dir is not None:
-            p = self._dir / Path(*parts)
-            if p.is_file():
-                return p.read_bytes()
-        return None
+        if self._dir is None:
+            return self._open().read(clean)
+        p = self._dir / Path(*parts)
+        return p.read_bytes() if p.is_file() else None
 
 
 _ASSETS = _AssetStore()
 _SERVER: ThreadingHTTPServer | None = None
 _CMDS: list[str] = []
 _CMDS_LOCK = threading.Lock()
-_UPDATE = {"text": "", "pct": None}
+_UPDATE = {"text": "", "pct": None, "ready": False}
 _UPDATE_LOCK = threading.Lock()
 _SHARE = {"on": False, "token": ""}
 _SHARE_LOCK = threading.Lock()
@@ -109,8 +122,8 @@ def _update_path() -> Path:
     return base / "update.json"
 
 
-def set_update(text: str, pct=None) -> None:
-    payload = {"text": text or "", "pct": pct}
+def set_update(text: str, pct=None, ready=False) -> None:
+    payload = {"text": text or "", "pct": pct, "ready": bool(ready)}
     with _UPDATE_LOCK:
         _UPDATE.update(payload)
     try:
@@ -125,7 +138,7 @@ def read_update() -> dict:
     try:
         data = json.loads(_update_path().read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            return {"text": data.get("text") or "", "pct": data.get("pct")}
+            return {"text": data.get("text") or "", "pct": data.get("pct"), "ready": bool(data.get("ready"))}
     except (OSError, json.JSONDecodeError):
         pass
     with _UPDATE_LOCK:
@@ -244,7 +257,8 @@ def _load_share() -> None:
         _SHARE["on"] = bool(data.get("on"))
     _save_share()
     if _SHARE["on"]:
-        _firewall(True)
+        # netsh отвечает секунду и дольше, запуск программы его не ждёт
+        threading.Thread(target=_firewall, args=(True,), daemon=True).start()
 
 
 def _save_share() -> None:
@@ -370,6 +384,13 @@ _GPS_ON = False
 
 
 class _Handler(BaseHTTPRequestHandler):
+    # Карта спрашивает позицию и команды 20 раз в секунду. Без постоянного соединения
+    # на каждый вопрос создавались новый сокет и новый поток.
+    protocol_version = "HTTP/1.1"
+    timeout = 60                      # молчащее соединение закрываем, поток не висит
+    wbufsize = 64 * 1024              # заголовки и ответ уходят одним куском
+    disable_nagle_algorithm = True
+
     def log_message(self, fmt, *args):
         return
 
@@ -568,15 +589,27 @@ def _descendant_pids(root_pid: int) -> set[int]:
     return found
 
 
-def _kill_tree(pid: int) -> None:
+def _kill_tree(pid: int, wait: float = 4.0) -> None:
+    """Закрыть процесс с потомками и дождаться их выхода.
+
+    Пока они живы, файлы в папке распаковки заняты, и Windows не даёт её удалить.
+    """
     import ctypes
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.OpenProcess.restype = ctypes.c_void_p
-    for child in list(_descendant_pids(pid)) + [pid]:
-        handle = kernel32.OpenProcess(0x0001, False, child)  # PROCESS_TERMINATE
+    kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handles = []
+    for child in [pid] + list(_descendant_pids(pid)):
+        handle = kernel32.OpenProcess(0x0001 | 0x00100000, False, child)  # TERMINATE | SYNCHRONIZE
         if handle:
             kernel32.TerminateProcess(handle, 0)
-            kernel32.CloseHandle(handle)
+            handles.append(handle)
+    end = time.monotonic() + wait
+    for handle in handles:
+        kernel32.WaitForSingleObject(handle, max(0, int((end - time.monotonic()) * 1000)))
+        kernel32.CloseHandle(handle)
 
 
 def open_map() -> None:
@@ -592,7 +625,7 @@ def open_map() -> None:
         cmd = [sys.executable, str(_ROOT / "map_bridge.py"), "--map-window"]
     try:
         import updater
-        _MAP_PROC = subprocess.Popen(cmd, env=updater.child_env())
+        _MAP_PROC = subprocess.Popen(cmd, env=updater.shared_env())
     except Exception:
         webbrowser.open(f"http://127.0.0.1:{PORT}/")
 
@@ -626,15 +659,8 @@ def focus_map() -> None:
 
 
 def release_exe() -> None:
-    """Закрыть ZIP внутри exe, чтобы установщик мог подменить файл программы."""
-    zf = getattr(_ASSETS, "_zf", None)
-    if zf is None:
-        return
-    try:
-        zf.close()
-    except Exception:
-        pass
-    _ASSETS._zf = None
+    """Отпустить файл программы, чтобы установщик мог его подменить."""
+    _ASSETS.close()
 
 
 def shutdown() -> None:
@@ -656,11 +682,13 @@ def map_window_main() -> None:
     """Точка входа процесса окна карты."""
     # Сервер и GPS живут в основном процессе. Свой сервер окну карты не нужен:
     # второй слушатель на том же порту отдаёт другую позицию, и метка улетает.
-    for _ in range(40):
+    # Ждём с запасом: при запуске вместе с игрой основной процесс отвечает не сразу.
+    for _ in range(150):
         if _local_server_ready():
             break
         time.sleep(0.1)
     else:
+        _load_tracker()
         start_server()
     try:
         import webview
@@ -671,10 +699,23 @@ def map_window_main() -> None:
     base.mkdir(parents=True, exist_ok=True)
     # Сбрасываем только кэш страниц (HTML/JS/CSS), localStorage с метками и настройками не трогаем.
     # Иначе WebView2 может показать старые скрипты, и кнопки перестают реагировать.
-    for name in ("Cache", "Code Cache", "GPUCache"):
-        for d in base.rglob(name):
-            if d.is_dir():
-                shutil.rmtree(d, ignore_errors=True)
+    # Скрипты меняются только с версией программы, на каждом запуске чистить незачем.
+    from version import APP_VERSION
+    stamp = base / "cache_version.txt"
+    try:
+        fresh = stamp.read_text(encoding="utf-8") == APP_VERSION
+    except OSError:
+        fresh = False
+    if not fresh or not getattr(sys, "frozen", False):
+        for name in ("Cache", "Code Cache", "GPUCache"):
+            for d in list(base.rglob(name)):
+                if d.is_dir():
+                    shutil.rmtree(d, ignore_errors=True)
+        try:
+            stamp.write_text(APP_VERSION, encoding="utf-8")
+        except OSError:
+            pass
+
     class _WinApi:
         # Имена с «_» pywebview не обходит. Публичная ссылка на окно давала бесконечную
         # рекурсию (w.native.AccessibilityObject...) и окно карты зависало при запуске.
@@ -766,7 +807,7 @@ def _select_region_subprocess() -> dict | None:
         cmd = [sys.executable, str(_ROOT / "map_bridge.py"), "--select-region"]
     import subprocess
     import updater
-    subprocess.run(cmd, env=updater.child_env())
+    subprocess.run(cmd, env=updater.shared_env())
     return _read_region()
 
 

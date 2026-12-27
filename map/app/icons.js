@@ -1,22 +1,29 @@
-// Значки ванильной карты DayZ для слоёв с флажками: события, транспорт, лут.
-// Файлы: DZ/gear/navigation/data/map_*_ca.paa, цвета: MapDefaults и CfgLocationTypes игры.
+// Значки карты DayZ для слоёв с флажками: события, транспорт, лут.
+// Без приставки: бумажная карта игры (DZ/gear/navigation/data/map_*_ca.paa) и её родные цвета.
+// С приставкой s_: карта сервера (мод @INT_VppMap_CL), на бумажной таких обозначений нет.
 (function () {
-  const COLOR = {
-    border_cross: "#c7000d", bunker: "#000", busstop: "#2642de", camp: "#70614d", factory: "#000", fir: "#406633",
-    firedep: "#c20000", govoffice: "#383682", hospital: "#2642de", police: "#1c1a40", quay: "#000", ruin: "#000",
-    station: "#000", store: "#000", viewpoint: "#c7000d", viewtower: "#000", vineyard: "#406633", waterpump: "#3373b3",
-  };
-  // Машин, вертолётов и животных на ванильной карте нет: у них остаётся прежний символ.
+  const INK = "#1b1b1b", RED = "#b3151b", BLUE = "#2642de", GREEN = "#406633", ARMY = "#4c5a2a", BROWN = "#7a4a1e", WATER = "#2f6fae";
+  // событие: [файл, цвет]
   const EVENT = {
-    StaticPoliceCar: "police", StaticPoliceSituation: "police", StaticAmbulance: "hospital", StaticMilitaryConvoy: "bunker",
-    StaticTrain: "station", StaticChristmasTree: "fir", StaticBonfire: "camp", StaticContaminatedArea: "border_cross",
-    StaticWaterTruck: "waterpump", StaticBoatFishing: "quay", StaticBoatMilitary: "quay",
-    VehicleBoat: "quay", VehicleMilitaryBoat: "quay", VehicleTransitBus: "busstop",
+    VehicleCivilianSedan: ["s_car", INK], VehicleSedan02: ["s_car", INK], VehicleHatchback02: ["s_car", INK],
+    VehicleOffroadHatchback: ["s_car", GREEN], VehicleOffroad: ["s_car", GREEN], VehicleOffroad02: ["s_car", ARMY],
+    VehicleTruck01: ["s_truck", INK], VehicleTransitBus: ["busstop", BLUE], VehicleMotorbike: ["s_bike", INK],
+    VehicleBoat: ["s_boat", WATER], VehicleMilitaryBoat: ["s_boat", ARMY],
+    StaticAmbulance: ["hospital", BLUE], StaticPoliceCar: ["police", "#1c1a40"], StaticPoliceSituation: ["police", RED],
+    StaticMilitaryConvoy: ["s_truck", ARMY], StaticTrain: ["station", INK], StaticWaterTruck: ["s_drop", WATER],
+    StaticHeliCrash: ["s_heli", RED], StaticHeliCrashBig: ["s_heli", RED], StaticAirplaneCrate: ["s_chest", ARMY],
+    StaticContaminatedArea: ["s_radiation", "#5d7d00"], StaticScientist: ["s_tent", BLUE], StaticContainerLocked: ["s_lock", INK],
+    StaticBoatFishing: ["s_boat", WATER], StaticBoatMilitary: ["s_boat", ARMY],
+    StaticChristmasTree: ["fir", GREEN], StaticSantaCrash: ["s_star", RED], StaticBonfire: ["s_campfire", "#c4500c"],
+    ItemPlanks: ["s_fence", BROWN], ItemBricks: ["s_fence", RED], Loot: ["s_backpack", INK],
+    AnimalDeer: ["s_deer", BROWN], AnimalRoeDeer: ["s_deer", BROWN], AnimalBear: ["s_bear", BROWN], AnimalWolf: ["s_paw", RED],
+    AnimalCow: ["s_paw", BROWN], AnimalSheep: ["s_paw", BROWN], AnimalWildBoar: ["s_paw", BROWN], AnimalGoat: ["s_paw", BROWN],
+    AnimalPig: ["s_paw", BROWN],
   };
   const USAGE = {
-    Military: "bunker", Police: "police", Medic: "hospital", Firefighter: "firedep", Prison: "viewtower", Hunting: "camp",
-    Industrial: "factory", Farm: "vineyard", Office: "govoffice", Town: "store", Village: "waterpump", Coast: "quay",
-    Lunapark: "viewpoint", Historical: "ruin", ContaminatedArea: "border_cross", SeasonalEvent: "fir",
+    Military: "bunker", Police: "police", Medic: "hospital", Firefighter: "firedep", Prison: "s_lock", Hunting: "s_deer",
+    Industrial: "factory", Farm: "s_apple", Office: "govoffice", School: "s_flag", Town: "store", Village: "s_base", Coast: "quay",
+    Lunapark: "s_star", Historical: "ruin", ContaminatedArea: "s_radiation", SeasonalEvent: "fir",
   };
   const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : "");
   const url = (file) => `img/icons/${file}.png`;
@@ -24,8 +31,8 @@
 
   // Событие: светлый кружок цвета бумажной карты, на нём значок в родном цвете.
   function event(name, symbol) {
-    const file = own(EVENT, name);
-    return `<span class="dz-plate">${file ? shape(file, COLOR[file]) : symbol}</span>`;
+    const ev = own(EVENT, name) || (name.startsWith("Infected") ? ["s_zombie", GREEN] : null);
+    return `<span class="dz-plate">${ev ? shape(ev[0], ev[1]) : symbol}</span>`;
   }
   // Лут: форма ванильная, цвет категории прежний, иначе 17 видов зданий не различить.
   function usage(name, color) {

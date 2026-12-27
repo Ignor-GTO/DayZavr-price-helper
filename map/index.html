@@ -5,7 +5,7 @@
 <title>DayzHelper — карта</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=29">
+<link rel="stylesheet" href="app/style.css?v=31">
 </head>
 <body>
 <div id="top-tabs">
@@ -75,6 +75,7 @@
       <li><code>Num 2</code> — Следить за игроком</li>
       <li><code>Num 3</code> — Поворот карты по курсу (навигатор)</li>
       <li><code>Num 4</code> — Свернуть / развернуть боковую панель</li>
+      <li><code>Num 5</code> — Убрать маршрут / построить снова</li>
       <li><code>Num +</code> / <code>Num -</code> — Приблизить / Отдалить карту</li>
     </ul>
   </div>
@@ -192,6 +193,7 @@
       <ul class="help">
         <li><kbd>Num 1</kbd> — Live GPS, <kbd>Num 2</kbd> — следить за игроком</li>
         <li><kbd>Num 3</kbd> — карта по курсу, <kbd>Num 4</kbd> — панель</li>
+        <li><kbd>Num 5</kbd> — убрать маршрут, ещё раз — построить снова</li>
         <li><kbd>Num +</kbd> / <kbd>Num -</kbd> — приблизить и отдалить</li>
       </ul>
       <p class="note">Эти клавиши работают, пока открыт DayzHelper. Сменить их можно в меню цен, раздел «Клавиши».</p>
@@ -310,17 +312,17 @@
 <script src="data/detected.js"></script>
 <script src="data/loot_catalog.js"></script>
 <script src="data/roads_chernarus.js"></script>
-<script src="app/router.js?v=3"></script>
+<script src="app/router.js?v=6"></script>
 <script>
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
 </script>
 <script src="app/vendor/qrcode/qrcode.js"></script>
-<script src="app/update_live.js?v=1" defer></script>
+<script src="app/update_live.js?v=2" defer></script>
 <script src="app/version.js?v=3" defer></script>
-<script src="app/icons.js?v=1" defer></script>
+<script src="app/icons.js?v=2" defer></script>
 <script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=3" defer></script>
-<script src="app/map.js?v=38" defer></script>
+<script src="app/map.js?v=41" defer></script>
 </body>
 </html>
