@@ -74,7 +74,9 @@ CENTER_BOX = (900, 420)            # центр экрана: ширина, вы
 HOLD = {"popup_s": (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30), "panel_s": (3, 5, 10, 15, 20, 30, 60, 120, 0)}
 SYNC_SECONDS = 60                  # как часто проверять общую таблицу цен
 POPUP_GAP = 60                     # отступ таблички от мышки, пикселей
-TOOLTIP_TRIES = 5                  # сколько снимков сделать, если подсказка не прочиталась
+# Снимки, пока подсказка не прочиталась: она появляется не сразу. Насколько тщательно смотреть каждый:
+# 0 — полоса у курсора, 1 — ещё и весь снимок, 2 — весь снимок с разной обработкой (дольше всего)
+TOOLTIP_TRIES = (1, 2, 0, 0, 2)
 OCR_LANGS = ("ru", "en")
 DEBUG = False
 # -------------------------------------------
@@ -292,22 +294,42 @@ def grab(mode):
 def prepare(img):
     g = ImageOps.grayscale(img)
     g = g.resize((g.width * 2, g.height * 2), Image.LANCZOS)
-    return ImageOps.autocontrast(g).convert("RGB")
+    return ImageOps.autocontrast(g)
 
 
 async def _await(op):
     return await op
 
 
+def recognize(img, lang):
+    """Распознавание Windows по серой картинке: памяти нужно вчетверо меньше, чем цветной."""
+    if img.mode != "L":
+        img = img.convert("L")
+    engine = winocr.OcrEngine.try_create_from_language(winocr.Language(lang))
+    assert engine is not None, lang
+    writer = winocr.DataWriter()
+    writer.write_bytes(img.tobytes())
+    return engine.recognize_async(winocr.SoftwareBitmap.create_copy_from_buffer(
+        writer.detach_buffer(), winocr.BitmapPixelFormat.GRAY8, img.width, img.height))
+
+
+class Moved(Exception):
+    """Мышку увели с предмета: дочитывать его незачем."""
+
+
 def ocr_lines(img, lang, focus, scale=2):
     """Строки текста и расстояние каждой до курсора (в пикселях экрана)."""
+    ocr_lines.geom = []  # если чтение не удастся, строки прошлого снимка не должны остаться
+    lo, hi = img.getextrema() if img.mode == "L" else (0, 1)
+    if lo == hi:
+        return []  # картинка одного цвета, букв на ней нет
     try:
-        res = asyncio.run(_await(winocr.recognize_pil(img, lang)))
+        res = asyncio.run(_await(recognize(img, lang)))
     except AssertionError:
         log(f"Нет языка распознавания «{lang}» в Windows")
         return []
     except Exception as e:
-        log(f"OCR {lang}: {e}")
+        log(f"OCR {lang}: {type(e).__name__} {e}")
         return []
     out, geom = [], []
     fx, fy = focus[0] * scale, focus[1] * scale
@@ -431,18 +453,21 @@ def bright(img, scale, lo, hi, invert=True):
     m = ImageChops.darker(ImageChops.darker(r, g), b)
     m = m.resize((round(m.width * scale), round(m.height * scale)), Image.LANCZOS)
     m = m.point([max(0, min(255, (v - lo) * 255 // (hi - lo))) for v in range(256)])
-    return (ImageOps.invert(m) if invert else m).convert("RGB")
+    return ImageOps.invert(m) if invert else m
 
 
 HEADER_BAND = (60, 110)  # шапка подсказки почти всегда здесь: выше и ниже курсора
 
 
-def read_tooltip(img, focus, book, min_score=82):
+def read_tooltip(img, focus, book, min_score=82, deep=2, still=None, page=None):
     """Название предмета из подсказки: (название, совпадения, полоска).
     Полоска None — подсказки на снимке нет.
 
     Сначала читается узкая полоса у курсора — это в несколько раз быстрее.
-    Весь снимок разбирается, только если в полосе предмет не нашёлся."""
+    Весь снимок разбирается, только если в полосе название не прочиталось.
+    deep — насколько тщательно искать, см. TOOLTIP_TRIES.
+    still — проверка, что мышка ещё на месте; если нет, чтение прерывается (Moved).
+    page — сюда кладутся строки всего снимка, чтобы не читать его второй раз."""
     top = max(focus[1] - HEADER_BAND[0], 0)
     band = img.crop((0, top, img.width, min(focus[1] + HEADER_BAND[1], img.height)))
     ocr_lines(prepare(band), "ru", (focus[0], focus[1] - top))
@@ -450,21 +475,30 @@ def read_tooltip(img, focus, book, min_score=82):
             in getattr(ocr_lines, "geom", [])]
     box = find_header(geom, focus)
     if box:
-        res = read_name(img, geom, box, book, min_score)
-        if res[1]:
+        res = read_name(img, geom, box, book, min_score, still)
+        if res[1] or read_name.sure:
             return res
-    for pic in (lambda: prepare(img), lambda: bright(img, 2, 90, 200),
-                lambda: bright(img, 2, 130, 220, False)):
-        ocr_lines(pic(), "ru", focus)
+    pics = (lambda: prepare(img), lambda: bright(img, 2, 90, 200), lambda: bright(img, 2, 130, 220, False))
+    for n, pic in enumerate(pics[:(0, 1, 3)[deep]]):
+        if still and not still():
+            raise Moved
+        got = ocr_lines(pic(), "ru", focus)
+        if n == 0 and page is not None:
+            page["ru"] = got
         geom = getattr(ocr_lines, "geom", [])
         box = find_header(geom, focus)
         if box:
-            return read_name(img, geom, box, book, min_score)
+            return read_name(img, geom, box, book, min_score, still)
     return None, [], None
 
 
-def read_name(img, geom, box, book, min_score):
-    """Прочитать название в найденной шапке."""
+SAME_READS = {"ru": 3, "en": 2}  # столько одинаковых прочтений подряд хватает, дальше не перечитывать
+
+
+def read_name(img, geom, box, book, min_score, still=None):
+    """Прочитать название в найденной шапке.
+    read_name.sure — название прочитано уверенно, даже если его нет в ценах."""
+    read_name.sure = False
     reads, best = [], []
     has_cond = any(is_condition(g[0]) and abs(g[1] - box[0]) < 30 for g in geom)
 
@@ -485,16 +519,19 @@ def read_name(img, geom, box, book, min_score):
     if add(name_in(geom, box, has_cond)):
         return reads[0], best, box
     # вырезаем одну строку названия и читаем её отдельно, по-разному обработав
-    strip = img.crop(tuple(round(v) for v in (
-        box[0], box[1], min(box[2], img.width), min(box[3], img.height))))
-    if strip.width < 20 or strip.height < 6:
+    x1, y1, x2, y2 = (round(v) for v in (
+        box[0], box[1], min(box[2], img.width), min(box[3], img.height)))
+    if x2 - x1 < 20 or y2 - y1 < 6:
         return (reads[0] if reads else None), best, box
+    strip = img.crop((x1, y1, x2, y2))
     for lang in OCR_LANGS:
+        times = {}
         for sc, lo, hi, inv in ((3, 90, 200, True), (2, 120, 210, True), (4, 60, 190, True),
                                 (3, 140, 230, False), (3, 0, 255, False)):
+            if still and not still():
+                raise Moved
             p = bright(strip, sc, lo, hi, inv)
-            pic = Image.new("RGB", (p.width + 80, p.height + 80),
-                            (255, 255, 255) if inv else (0, 0, 0))
+            pic = Image.new("L", (p.width + 80, p.height + 80), 255 if inv else 0)
             pic.paste(p, (40, 40))
             ocr_lines(pic, lang, (0, 0), 1)
             words = [g for g in sorted(getattr(ocr_lines, "geom", []), key=lambda g: g[1])]
@@ -507,6 +544,10 @@ def read_name(img, geom, box, book, min_score):
                 opts.append(words[0][0])
             if any([add(o, lang == "ru") for o in opts]):
                 return best[0][2][0]["name"], best, box
+            times[opts[0]] = times.get(opts[0], 0) + 1
+            if times[opts[0]] >= SAME_READS[lang]:
+                read_name.sure = read_name.sure or (lang == "ru" and bool(reads))
+                break  # читается одинаково: другая обработка ничего не добавит
     if best:
         return best[0][2][0]["name"], best, box
     for text in reads:
@@ -2373,8 +2414,15 @@ class App:
             lines, found, near, ru_near = [], [], [], []
             tip = box = None
             heard = []
+            page = {}
+            still = None
+            if where == "cursor" and mode == "auto":
+                def still(at=pos):
+                    now = cursor_pos()
+                    return abs(now[0] - at[0]) <= 20 and abs(now[1] - at[1]) <= 20
             if where == "cursor":
-                for n in range(TOOLTIP_TRIES):
+                looked = -1
+                for n, deep in enumerate(TOOLTIP_TRIES):
                     if n:  # подсказка могла ещё не проявиться — новый снимок
                         time.sleep(0.12)
                         img2, pos2, focus2, where2 = grab(mode)
@@ -2384,9 +2432,11 @@ class App:
                         if img2.size == img.size and img2.tobytes() == img.tobytes():
                             if tip:
                                 break  # картинка та же — перечитывать незачем
-                            continue
+                            if deep <= looked:
+                                continue
                         img, pos, focus = img2, pos2, focus2
-                    tip, found, box = read_tooltip(img, focus, self.book)
+                    looked, page = deep, {}
+                    tip, found, box = read_tooltip(img, focus, self.book, deep=deep, still=still, page=page)
                     if found or (tip and n):  # не нашли — проверить ещё одним снимком
                         break
                 pos = (pos, (pos[0] - focus[0] + box[0], pos[1] - focus[1] + box[1])
@@ -2401,7 +2451,9 @@ class App:
             elif not box:  # подсказки нет: окно торговца
                 pic = prepare(img)
                 for lang in OCR_LANGS:
-                    got = ocr_lines(pic, lang, focus)
+                    if still and not still():
+                        raise Moved
+                    got = page[lang] if lang in page else ocr_lines(pic, lang, focus)
                     lines += got
                     ms = 82
                     if lang == "ru":
@@ -2432,6 +2484,9 @@ class App:
             close = bool(seen)
             self.heard = heard
             self.result = (found, pos, seen, mode, where, close, time.time() - t)
+        except Moved:
+            self.heard = []
+            self.result = ([], cursor_pos(), [], mode, "cursor", False, 0)
         except Exception as e:
             log(traceback.format_exc())
             self.heard = []

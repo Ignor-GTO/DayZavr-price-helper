@@ -207,7 +207,7 @@
 
     map.on("zoomend", onZoom);
     map.on("move zoom resize", () => {
-      if (gps.on && gps.follow && performance.now() - (gps.rulerTs || 0) < 180) return;
+      if (following() && performance.now() - (gps.rulerTs || 0) < 180) return;
       gps.rulerTs = performance.now();
       updateRulers();
     });
@@ -1487,7 +1487,7 @@
       history.replaceState(null, "", `#${D.key}/${map.getZoom()}/${Math.round(c.lng)}/${Math.round(c.lat)}`);
       publishView();
     };
-    if (gps.on && gps.follow) {
+    if (following()) {
       if (hashTimer) return;
       hashTimer = setTimeout(() => { hashTimer = 0; write(); }, 250);
       return;
@@ -1508,25 +1508,47 @@
       const q = new URLSearchParams({
         set: "1", map: D.key, zoom: String(map.getZoom()),
         x: String(Math.round(c.lng)), z: String(Math.round(c.lat)),
-        base: UI.base || "", follow: gps.follow ? "1" : "0",
+        base: UI.base || "", follow: gps.follow ? "1" : "0", rot: gps.rot ? "1" : "0", who: who(),
       });
       ping("/api/view?" + q.toString());
     }, 80);
   }
 
-  let viewSeen = "";
+  // «Следить», «Курс» и выбранный друг общие: нажатие на втором устройстве уходит компьютеру, а его состояние приходит с видом карты
+  let viewSeen = "", zoomSeen = 0, buttonsHold = 0;
+  function shareButtons() {
+    if (!REMOTE) return;                      // компьютер отдаёт их вместе с видом, см. publishView
+    buttonsHold = performance.now() + 2500;   // пока компьютер не ответил, его старое состояние не слушаем
+    ping(`/api/buttons?follow=${gps.follow ? 1 : 0}&rot=${gps.rot ? 1 : 0}&who=${encodeURIComponent(who())}`);
+  }
+  function applyButtons(d) {
+    if (typeof d.who === "string" && window.DZPeerBar) DZPeerBar.setWho(d.who);
+    const follow = typeof d.follow === "boolean" ? d.follow : gps.follow;
+    const rot = typeof d.rot === "boolean" ? d.rot : gps.rot;
+    if (follow === gps.follow && rot === gps.rot) return;
+    gps.follow = follow;
+    gps.rot = rot;
+    updateGpsUi();
+    setMapRotation(viewHeading());
+  }
   async function pollShareView() {
     if (!REMOTE || !map) return;
     try {
       const r = await fetch("/api/view", { cache: "no-store" });
       if (!r.ok) return;
       const d = await r.json();
+      const held = performance.now() < buttonsHold;
+      if (d && !held) applyButtons(d);
       if (!d || !d.map || !window.DZ_DATA[d.map]) return;
       const key = [d.map, d.zoom, d.x, d.z, d.base || ""].join("/");
       if (key === viewSeen) return;
       viewSeen = key;
+      const zoomed = +d.zoom !== zoomSeen;
+      zoomSeen = +d.zoom;
       if (d.map !== D.key) openMap(d.map, { zoom: +d.zoom, x: +d.x, z: +d.z });
-      else map.setView(toLL(+d.x, +d.z), +d.zoom, { animate: false });
+      else if (gps.follow && (who() ? DZPeerBar.track() : gps.live && gps.target)) {   // за игроком едем сами, так плавнее. С компьютера берём масштаб
+        if (zoomed) map.setView(map.getCenter(), +d.zoom, { animate: false });
+      } else if (!held) map.setView(toLL(+d.x, +d.z), +d.zoom, { animate: false });
       if (d.base && d.base !== UI.base) setBase(d.base, false);
     } catch {}
   }
@@ -1729,6 +1751,15 @@
   const REMOTE = !["127.0.0.1", "localhost", "::1"].includes(location.hostname);
   const gps = { on: false, follow: true, rot: false, rotAngle: 0, timer: null, navTimer: null, marker: null, pos: null, errShown: false, routeAt: null, reach: {}, course: null };
 
+  // За кем следит карта: ник друга или пусто, если за собой
+  const who = () => (window.DZPeerBar ? DZPeerBar.who() : "");
+  const following = () => gps.follow && (gps.on || !!who());
+  // Чей курс крутит карту
+  function viewHeading() {
+    const h = who() ? (DZPeerBar.track() || {}).h : gps.dispHeading;
+    return typeof h === "number" ? h : 0;
+  }
+
   function routeTrip() {
     const R = window.DZ_ROUTER;
     if (!R || !routeRes || !(routeRes.dist >= 0)) return null;
@@ -1785,7 +1816,7 @@
   function setMapRotation(deg) {
     const el = $("#map");
     if (!el) return;
-    if (!gps.rot || !gps.on) {
+    if (!gps.rot || !(gps.on || who())) {
       el.classList.remove("nav-rot");
       el.style.removeProperty("--map-rot");
       el.style.removeProperty("transform");
@@ -1868,7 +1899,8 @@
     }
     const ll = L.latLng(gps.disp[1], gps.disp[0]);
     if (gps.marker) gps.marker.setLatLng(ll);
-    if (gps.follow) followGps(ll);
+    const own = !who();   // смотрим на друга: своя метка едет, а карта — нет
+    if (gps.follow && own) followGps(ll);
 
     const R = window.DZ_ROUTER;
     if (R && gps.course) {
@@ -1879,16 +1911,45 @@
         arrow.style.display = "";
         arrow.style.transform = `rotate(${gps.course.arrow.toFixed(1)}deg)`;
       }
-      if (gps.rot && typeof gps.course.shown === "number") setMapRotation(gps.course.shown);
+      if (own && gps.rot && typeof gps.course.shown === "number") setMapRotation(gps.course.shown);
     }
     gps.raf = requestAnimationFrame(gpsAnimate);
   }
 
+  // То же для друга: его метка, карта за ним и поворот по его курсу
+  let friendRaf = 0, friendSnap = false;
+  function friendAnimate() {
+    friendRaf = 0;
+    if (!who()) return;
+    friendRaf = requestAnimationFrame(friendAnimate);
+    const f = DZPeerBar.track();
+    if (!f || !map) return;
+    const ll = L.latLng(f.z, f.x);
+    if (friendSnap) {
+      friendSnap = false;
+      map.stop();
+      map.setView(ll, Math.max(map.getZoom(), 5), { animate: false });
+    }
+    for (const m of peer.watched) if (!m.getLatLng().equals(ll, 0)) m.setLatLng(ll);
+    if (gps.follow) followGps(ll);
+    if (gps.rot) setMapRotation(viewHeading());
+    const arrow = peer.watched[1]?.getElement()?.querySelector(".peer-arrow");
+    if (arrow) {
+      arrow.style.display = f.h == null ? "none" : "";
+      if (f.h != null) arrow.style.transform = `rotate(${(f.h - (gps.rot ? gps.rotAngle : 0)).toFixed(1)}deg)`;
+    }
+  }
+  function watchFriend() {
+    if (who() && !friendRaf) friendRaf = requestAnimationFrame(friendAnimate);
+  }
+
   function updateGpsUi() {
     const b = $("#gps-toggle"), f = $("#gps-follow"), r = $("#gps-rot");
-    if (b) { b.classList.toggle("on", gps.on); b.textContent = gps.on ? "📡 GPS вкл" : "📡 Live GPS"; }
-    if (f) { f.style.display = gps.on ? "" : "none"; f.classList.toggle("on", gps.follow); }
-    if (r) { r.style.display = gps.on ? "" : "none"; r.classList.toggle("on", gps.rot); }
+    const on = REMOTE ? !!gps.live : gps.on;   // GPS работает на компьютере: показываем, как там на самом деле
+    if (b) { b.classList.toggle("on", on); b.textContent = on ? "📡 GPS вкл" : "📡 Live GPS"; }
+    const shown = gps.on || who() ? "" : "none";
+    if (f) { f.style.display = shown; f.classList.toggle("on", gps.follow); }
+    if (r) { r.style.display = shown; r.classList.toggle("on", gps.rot); }
     publishView();
   }
 
@@ -1900,7 +1961,8 @@
       if (!r.ok) { await r.arrayBuffer(); throw new Error("HTTP " + r.status); }
       const d = await r.json();
       gps.errShown = false;
-      if (!d.ok) gps.live = d.running !== false;
+      const live = d.running !== false;
+      if (live !== gps.live) { gps.live = live; if (REMOTE) updateGpsUi(); }
       if (d.ok && typeof d.x === "number" && typeof d.z === "number") {
         const fixTs = typeof d.ts === "number" && d.ts > 0 ? d.ts : performance.now() / 1000;
         if (gps.fixTs && fixTs + 0.001 < gps.fixTs) return;
@@ -1921,7 +1983,6 @@
           gps.fixTs = fixTs;
         }
         gps.pos = [d.x, d.z];
-        gps.live = d.running !== false;
         gps.heading = typeof d.heading === "number" ? d.heading : null;
         if (window.DZ_ROUTER) {
           if (!gps.course) gps.course = DZ_ROUTER.createCourse();
@@ -1954,6 +2015,7 @@
   }
 
   function toggleGps() {
+    if (!gps.on && window.DZNick?.need()) { DZNick.ask(() => { if (!gps.on) toggleGps(); }); return; }
     gps.on = !gps.on;
     gps.errShown = false;
     if (gps.on) {
@@ -1969,7 +2031,7 @@
       gps.pos = gps.target = gps.disp = null;
       gps.dispHeading = null;
       gps.course = null;
-      setMapRotation(0);
+      setMapRotation(viewHeading());
       updateTurnHint();
     }
     updateGpsUi();
@@ -1977,37 +2039,51 @@
     if (routeState.fromMe) rebuildRoute();
   }
 
-  $("#gps-toggle")?.addEventListener("click", toggleGps);
+  // Второе устройство: GPS включается на компьютере
+  let hostGpsAt = 0;
+  async function hostGps(on) {
+    if (performance.now() - hostGpsAt < 2500) return;   // прошлое нажатие ещё выполняется
+    hostGpsAt = performance.now();
+    try {
+      const r = await fetch(on ? "/api/gps/start" : "/api/gps/stop", { cache: "no-store" });
+      const d = await r.json();
+      if (d.ok) toast(on ? "📡 Включаю GPS на компьютере…" : "📡 Live GPS выключен");
+      else if (d.why === "nick") toast("Сначала задайте игровой никнейм на компьютере: откройте там карту", 5000);
+      else toast("Сначала включите Live GPS на компьютере: там нужно один раз обвести мини-карту", 5000);
+    } catch { toast("Компьютер не отвечает"); }
+  }
+  function followPressed() {
+    if (!REMOTE) return;
+    shareButtons();
+    if (!gps.follow || who()) return;
+    if (!gps.live) hostGps(true);
+    else if (!gps.pos) toast("GPS ещё ищет мини-карту в игре");
+  }
+  $("#gps-toggle")?.addEventListener("click", () => (REMOTE ? hostGps(!gps.live) : toggleGps()));
   $("#gps-follow")?.addEventListener("click", () => {
+    if (REMOTE && gps.follow && !gps.live && !who()) { followPressed(); return; }   // уже включено, не хватает только GPS
     gps.follow = !gps.follow;
     updateGpsUi();
     saveGpsPref();
-    if (gps.follow && gps.pos) map.panTo([gps.pos[1], gps.pos[0]]);
+    if (gps.follow && gps.pos && !who()) map.panTo([gps.pos[1], gps.pos[0]]);
+    followPressed();
   });
   $("#gps-rot")?.addEventListener("click", () => {
     gps.rot = !gps.rot;
     if (gps.rot) gps.follow = true;
+    followPressed();
     updateGpsUi();
     saveGpsPref();
-    setMapRotation(typeof gps.dispHeading === "number" ? gps.dispHeading : 0);
+    setMapRotation(viewHeading());
   });
 
   // Горячие клавиши из приложения DayZavrPrices (Num 1/2/3, Num +/- — настраиваются в «Клавиши»)
   // На устройстве с трансляцией команды приходят, пока карта на компьютере закрыта или свёрнута.
-  let cmdSeq = -1, cmdBusy = false, lead = false, rotBefore = false;
-  function setLead(on, follow) {
+  let cmdSeq = -1, cmdBusy = false, lead = false;
+  function setLead(on) {
     if (on === lead) return;
     lead = on;
-    if (on) {
-      rotBefore = gps.rot;
-      if (follow) gps.follow = true;   // компьютер вёл карту за игроком — продолжаем сами
-    } else {
-      gps.follow = false;              // видом снова управляет компьютер
-      viewSeen = "";                   // его вид мог прийти раньше и сбиться слежением — применяем ещё раз
-      gps.rot = rotBefore;
-      if (!gps.rot) setMapRotation(0);
-    }
-    updateGpsUi();
+    if (!on) viewSeen = "";   // карту на компьютере снова открыли: показываем её вид
   }
   async function pollCmds() {
     if (cmdBusy) return;   // по Wi-Fi ответ идёт дольше 200 мс: второй запрос принёс бы ту же команду
@@ -2017,12 +2093,18 @@
       if (!r.ok) { await r.arrayBuffer(); if (appCmds !== true) appCmds = false; return; }
       appCmds = true;
       const d = await r.json();
-      if (REMOTE) { cmdSeq = d.seq ?? -1; setLead(!!d.lead, d.follow); window.DZShare?.note(d); }
+      if (REMOTE) { cmdSeq = d.seq ?? -1; setLead(!!d.lead); window.DZShare?.note(d); }
       for (const c of (d.cmds || [])) {
         if (c === "map_gps") toggleGps();
         else if (c === "gps_on" || c === "gps_off") toast(c === "gps_on" ? "📡 Live GPS включён" : "📡 Live GPS выключен");
+        else if (c === "gps_start" || c === "gps_stop") {
+          if (gps.on !== (c === "gps_start")) toggleGps();
+          else ping(gps.on ? "/api/gps/start" : "/api/gps/stop");
+        }
         else if (c === "map_follow") $("#gps-follow")?.click();
         else if (c === "map_rot") $("#gps-rot")?.click();
+        else if (c === "follow_on" || c === "follow_off") { if (gps.follow !== (c === "follow_on")) $("#gps-follow")?.click(); }
+        else if (c === "rot_on" || c === "rot_off") { if (gps.rot !== (c === "rot_on")) $("#gps-rot")?.click(); }
         else if (c === "map_route") toggleRoute();
         else if (window.DZPeerBar && DZPeerBar.command(c)) continue;
         else if (c === "map_side") toggleSide(!UI.side);
@@ -2044,13 +2126,13 @@
     if (gp) {
       if (typeof gp.follow === "boolean") gps.follow = gp.follow;
       if (typeof gp.rot === "boolean") gps.rot = gp.rot;
-      if (gp.on && !REMOTE) setTimeout(toggleGps, 200);
+      if (gp.on && !REMOTE) setTimeout(() => { if (!gps.on) toggleGps(); }, 200);
     }
   } catch {}
 
   // ---------- друзья: обмен координатами через Google-таблицу (вкладка CORD) ----------
   const DEFAULT_SHEET_URL = "https://script.google.com/macros/s/AKfycbwajvOF4DD0xLyCGlLMEnQVvjFVxOGPWPcY7LuW316L7VkFJMLo6hO2iz7127U3Km2R8w/exec";
-  const peer = { layer: null };
+  const peer = { layer: null, watched: [] };   // watched — ник и точка друга, за которым следим
   window.DZ_PEER_POS = () => {
     // Второе устройство само GPS не выключает: смотрим, работает ли он на компьютере
     if (!gps.on || !gps.pos || (REMOTE && !gps.live)) return null;
@@ -2061,15 +2143,19 @@
     if (!peer.layer) peer.layer = L.layerGroup();
     if (!map.hasLayer(peer.layer)) peer.layer.addTo(map);
     peer.layer.clearLayers();
+    peer.watched = [];
     const list = window.DZPeers ? DZPeers.others() : [];
-    const rot = gps.rot && typeof gps.dispHeading === "number" ? gps.dispHeading * Math.PI / 180 : 0;
-    for (const p of list) {
+    const rot = gps.rot ? viewHeading() * Math.PI / 180 : 0;
+    const f = who() && DZPeerBar.track();
+    for (const q of list) {
+      const watched = !!f && !q.me && q.n === who();
+      const p = watched ? { ...q, x: f.x, z: f.z } : q;
       const off = !!p.off;
       // Ник ставим с дальней от себя стороны, чтобы он не закрывал свою точку.
       const up = gps.on && gps.pos && (p.x - gps.pos[0]) * Math.sin(rot) + (p.z - gps.pos[1]) * Math.cos(rot) > 0;
-      const html = `<div class="peer-pin${off ? " off" : ""}"><div class="peer-dot"></div></div>`;
+      const html = `<div class="peer-pin${off ? " off" : ""}">${watched ? '<div class="peer-arrow" style="display:none"></div>' : ""}<div class="peer-dot"></div></div>`;
       // Ник отдельно и выше своей стрелки: иначе она закрывает имя друга, который стоит рядом.
-      L.marker(L.latLng(p.z, p.x), {
+      const label = L.marker(L.latLng(p.z, p.x), {
         icon: L.divIcon({ className: "peer-icon", html: `<div class="peer-pin${off ? " off" : ""}${up ? " up" : ""}"><div class="peer-name">${esc(p.n)}</div></div>`, iconSize: [0, 0] }),
         interactive: false, keyboard: false, pane: topPane("peernames", 648), zIndexOffset: off ? 0 : 5000,
       }).addTo(peer.layer);
@@ -2077,30 +2163,41 @@
         icon: L.divIcon({ className: "peer-icon", html, iconSize: [0, 0] }),
         interactive: off, pane: topPane("peers", 640), zIndexOffset: off ? 0 : 5000,
       }).addTo(peer.layer);
+      if (watched) peer.watched = [label, mk];
       if (off) mk.bindTooltip(p.me ? "Ты офлайн" : "Игрок офлайн", { direction: "top", offset: [0, -14], className: "peer-tip", opacity: 1 });
     }
   }
   // Список друзей (peers_bar.js): показать друга, вернуться к себе, маршрут к другу
   let peerBack = null;   // какой был масштаб, пока смотрели на себя
   window.DZ_PEER_VIEW = {
-    go(p) {
+    // mine — нажали здесь. Иначе выбор пришёл с другого экрана, и «Следить» придёт оттуда же
+    go(mine) {
       if (!map) return;
-      if (gps.follow || peerBack == null) peerBack = map.getZoom();
-      gps.follow = false;   // иначе карта на следующем кадре вернётся к игроку
+      if (peerBack == null) peerBack = map.getZoom();
+      if (mine) gps.follow = true;
+      friendSnap = true;
+      updatePeerMarkers();
       updateGpsUi();
-      goTo({ x: p.x, z: p.z, zoom: 5 });
+      if (mine) shareButtons();
+      watchFriend();
     },
-    home() {
-      if (!map || !gps.on || !gps.pos) return false;
-      map.stop();
-      map.setView(toLL(gps.pos[0], gps.pos[1]), peerBack == null ? map.getZoom() : peerBack, { animate: false });
+    home(quiet) {
+      if (!map) return false;
+      const here = gps.on && gps.pos;
+      if (here && !quiet) gps.follow = true;
+      if (here && gps.follow) {
+        map.stop();
+        map.setView(toLL(gps.pos[0], gps.pos[1]), peerBack == null ? map.getZoom() : peerBack, { animate: false });
+      }
       peerBack = null;
-      gps.follow = true;
+      setMapRotation(viewHeading());
+      updatePeerMarkers();
       updateGpsUi();
-      return true;
+      if (!quiet) shareButtons();
+      return !!here;
     },
     route: (p) => routeFromMe(p.x, p.z),
-    rot: () => (gps.on && gps.rot ? gps.rotAngle : 0),
+    rot: () => (gps.rot && (gps.on || who()) ? gps.rotAngle : 0),
     toast: (text) => toast(text, 3000),
   };
   function refreshPeerButton() {
@@ -2131,6 +2228,11 @@
     $("#peer-name").addEventListener("blur", commitNick);
     $("#peer-name").addEventListener("keydown", (e) => { if (e.key === "Enter") commitNick(); });
   }
+  window.DZNick?.onSet((name) => {
+    if (!$("#peer-name")) return;
+    $("#peer-name").value = name;
+    $("#peer-name").dispatchEvent(new Event("change"));   // дальше как при вводе в настройках
+  });
   if ($("#peer-url")) {
     $("#peer-url").value = localStorage.getItem("dzmap.sheet_url") || DEFAULT_SHEET_URL;
     $("#peer-url").addEventListener("input", (e) => localStorage.setItem("dzmap.sheet_url", e.target.value.trim()));
@@ -2386,8 +2488,9 @@
   if (REMOTE) {
     document.body.classList.add("remote-map");
     wireRemoteButtons();
-    // Вид карты задаёт компьютер. Слежение за GPS иначе возвращает масштаб назад.
-    gps.follow = false;
+    // Вид карты и кнопки «Следить» и «Курс» придут с компьютера. Если он их ещё не присылал, следим за игроком.
+    gps.follow = true;
+    gps.rot = false;
     gps.on = true;
     updateGpsUi();
     pollGps();
@@ -2401,4 +2504,5 @@
     : h && window.DZ_DATA[h.key] ? h.key : (window.DZ_DATA[UI.map] ? UI.map : maps[0].key);
   openMap(start, h && h.key === start ? h.view : null);
   if (det) setTimeout(() => toast(det.text, 6000), 300);
+  if (who()) { updateGpsUi(); friendSnap = gps.follow; watchFriend(); }   // пришли из 3D, где смотрели на друга
 })();

@@ -1,12 +1,14 @@
 // Список друзей на карте: кто где, сколько до него и в какую сторону. Общий для 2D и 3D.
-// Страница задаёт window.DZ_PEER_VIEW: go(p), home() → удалось ли, route(p), rot(), toast(text).
+// Страница задаёт window.DZ_PEER_VIEW: go(своё ли нажатие), home() → удалось ли, route(p), rot(), toast(text).
 (function () {
   const FOLD = "dzmap.peerbar";   // что свёрнуто: { all, off }
   const view = () => window.DZ_PEER_VIEW;
   const say = (text) => view() && view().toast(text);
   let fold = {};
   try { fold = JSON.parse(localStorage.getItem(FOLD) || "{}") || {}; } catch {}
-  let picked = null;    // ник друга, на которого сейчас смотрим
+  const WHO = "dzmap.who";        // при переходе 2D/3D остаёмся на том же друге
+  let picked = null;    // ник друга, за которым следит карта. null — за собой
+  try { picked = sessionStorage.getItem(WHO) || null; } catch {}
   let shape = "";
   const rows = new Map();
 
@@ -92,6 +94,53 @@
   }
 
   const find = (name) => people().find((p) => p.n === name);
+
+  // ---------- плавное движение друга ----------
+  // Точки приходят раз в 2–3 секунды. Между ними ведём друга ровно, и курс доворачиваем постепенно.
+  let t = null;
+  function pick(name) {
+    if ((name || null) === picked) return;
+    picked = name || null;
+    t = null;
+    try { picked ? sessionStorage.setItem(WHO, picked) : sessionStorage.removeItem(WHO); } catch {}
+    note();
+  }
+  function note() {
+    const p = picked && find(picked);
+    if (!p) return;
+    const now = performance.now();
+    const head = typeof p.h === "number" && isFinite(p.h) ? p.h : null;
+    if (!t || Math.hypot(p.x - t.to[0], p.z - t.to[1]) > 450) {
+      t = { x: p.x, z: p.z, from: [p.x, p.z], to: [p.x, p.z], at: now, dur: 1, h: head, aim: head, step: now };
+    } else if (p.x !== t.to[0] || p.z !== t.to[1]) {
+      track();
+      const dx = p.x - t.to[0], dz = p.z - t.to[1];
+      // Старые версии курс не присылают: берём его из движения
+      if (head == null && Math.hypot(dx, dz) >= 6) t.aim = (Math.atan2(dx, dz) * 180 / Math.PI + 360) % 360;
+      t.dur = Math.min(4000, Math.max(1500, now - t.at));
+      t.from = [t.x, t.z];
+      t.to = [p.x, p.z];
+      t.at = now;
+    } else if (now - t.at > 4000) t.at = now - 2500;   // стоял на месте: первый шаг не растягиваем
+    if (head != null) t.aim = head;
+    t.off = !!p.off;
+  }
+  // Где друг сейчас: { x, z, h, off }. h — курс в градусах или null
+  function track() {
+    if (!picked || !t) return null;
+    const now = performance.now();
+    const u = Math.min(1, (now - t.at) / t.dur);
+    t.x = t.from[0] + (t.to[0] - t.from[0]) * u;
+    t.z = t.from[1] + (t.to[1] - t.from[1]) * u;
+    if (t.aim != null) {
+      if (t.h == null) t.h = t.aim;
+      const d = ((t.aim - t.h + 540) % 360) - 180;
+      t.h = (t.h + d * (1 - Math.exp(-Math.min(1000, now - t.step) / 700)) + 360) % 360;
+    }
+    t.step = now;
+    return t;
+  }
+
   function nobody() {
     if (!window.DZPeers || !DZPeers.enabled()) say("Обмен с друзьями выключен. Включи его в «Настройках» 2D-карты");
     else say("Друзей на карте сейчас нет");
@@ -100,16 +149,15 @@
   function show(name) {
     const p = find(name);
     if (!p || !view()) return nobody();
-    picked = p.n;
-    view().go(p);
-    say(p.off ? `${p.n} не в сети, это последнее место` : `👤 ${p.n}`);
+    pick(p.n);
+    view().go(true);
+    say(p.off ? `${p.n} не в сети, это последнее место` : `👤 Слежу за ${p.n}`);
     draw();
   }
   function home() {
     if (!view()) return;
-    if (!view().home()) return say("Сначала включи 📡 Live GPS");
-    picked = null;
-    say("📍 Ты здесь");
+    pick(null);
+    say(view().home() ? "📍 Ты здесь" : "Сначала включи 📡 Live GPS");
     draw();
   }
   // Клавиша перебирает тех, кто в сети, после последнего — снова первый. Никого нет — последние места остальных.
@@ -133,7 +181,15 @@
   }
 
   window.DZPeerBar = {
-    next, home, route, show, draw,
+    next, home, route, show, draw, track,
+    who: () => picked || "",
+    // Друга выбрали на другом экране: переключаемся без сообщений и ничего не отправляем обратно
+    setWho(name) {
+      if ((name || "") === (picked || "")) return;
+      pick(name);
+      if (view()) picked ? view().go(false) : view().home(true);
+      draw();
+    },
     // Для строки поиска: друзья, чей ник подходит
     hits(query) {
       const norm = (s) => String(s).toLowerCase().replace(/ё/g, "е").trim();
@@ -145,11 +201,18 @@
       if (c === "map_peer") next();
       else if (c === "map_me") home();
       else if (c === "map_peer_route") route();
+      else if (c.startsWith("who:")) this.setWho(c.slice(4));
       else return false;
       return true;
     },
     KEYS: { Numpad6: "map_peer", Numpad7: "map_me", Numpad8: "map_peer_route" },
   };
-  if (window.DZPeers) DZPeers.onChange(draw);
+  if (window.DZPeers) {
+    DZPeers.onChange(() => {
+      if (picked && !DZPeers.enabled()) { pick(null); if (view()) view().home(true); }   // обмен выключили
+      note();
+      draw();
+    });
+  }
   setInterval(() => { if (!box.hidden && !document.hidden) draw(); }, 1000);
 })();

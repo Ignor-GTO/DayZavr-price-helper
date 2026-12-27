@@ -253,37 +253,20 @@ def _looks_like_six(feat: np.ndarray, cx: float, cy: float, tmpl: np.ndarray) ->
 def _band_peaks(feat: np.ndarray, templates, thr: float = 0.76):
     """Лучшее совпадение цифры в каждой точке полосы и локальные максимумы."""
     best = None
-    second = None
-    digit = None
-    runner = None
-    tws = None
-    ths = None
+    maps = []
     tmpl_by_digit = {d: tmpl for d, tmpl in templates}
     band = _Band(feat, templates)
     for d, tmpl in templates:
         matched = band.match(tmpl)
         if matched.size == 0:
             continue
+        maps.append((d, tmpl.shape, matched))
         if best is None:
-            best = np.full(matched.shape, -1.0, np.float32)
-            second = np.full(matched.shape, -1.0, np.float32)
-            digit = np.full(matched.shape, -1, np.int16)
-            runner = np.full(matched.shape, -1, np.int16)
-            tws = np.zeros(matched.shape, np.int16)
-            ths = np.zeros(matched.shape, np.int16)
+            best = matched.copy()
+            continue
         h = min(best.shape[0], matched.shape[0])
         w = min(best.shape[1], matched.shape[1])
-        view = matched[:h, :w]
-        better = view > best[:h, :w]
-        second[:h, :w][better] = best[:h, :w][better]
-        runner[:h, :w][better] = digit[:h, :w][better]
-        best[:h, :w][better] = view[better]
-        digit[:h, :w][better] = d
-        tws[:h, :w][better] = tmpl.shape[1]
-        ths[:h, :w][better] = tmpl.shape[0]
-        mid = (~better) & (view > second[:h, :w])
-        second[:h, :w][mid] = view[mid]
-        runner[:h, :w][mid] = d
+        np.maximum(best[:h, :w], matched[:h, :w], out=best[:h, :w])
     if best is None:
         return []
     h, w = best.shape
@@ -299,13 +282,23 @@ def _band_peaks(feat: np.ndarray, templates, thr: float = 0.76):
         ys, xs_ = np.nonzero(local)
         for y, x in zip(ys.tolist(), xs_.tolist()):
             yy, xx = y + 1, x + 1
-            cx = xx + float(tws[yy, xx]) / 2.0
-            cy = yy + float(ths[yy, xx]) / 2.0
-            d = int(digit[yy, xx])
-            score = float(best[yy, xx])
-            other = int(runner[yy, xx])
+            # Какая это цифра и что на втором месте, узнаём только в найденных точках.
+            score = second = -1.0
+            d = other = -1
+            size = (0, 0)
+            for dig, shape, m in maps:
+                if yy >= m.shape[0] or xx >= m.shape[1]:
+                    continue
+                v = float(m[yy, xx])
+                if v > score:
+                    second, other = score, d
+                    score, d, size = v, dig, shape
+                elif v > second:
+                    second, other = v, dig
+            cx = xx + size[1] / 2.0
+            cy = yy + size[0] / 2.0
             # 5 и 6 на мини-карте почти одинаково похожи: без проверки чаши 063 читается как 053.
-            if {d, other} == {5, 6} and score - float(second[yy, xx]) < 0.06:
+            if {d, other} == {5, 6} and score - second < 0.06:
                 six = _looks_like_six(feat, cx, cy, tmpl_by_digit.get(6, tmpl_by_digit.get(5)))
                 if six is True:
                     d = 6

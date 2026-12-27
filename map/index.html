@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-title" content="DayzHelper">
 <link rel="icon" href="app/icon.png">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=34">
-<link rel="stylesheet" href="app/peers_bar.css?v=1">
+<link rel="stylesheet" href="app/style.css?v=35">
+<link rel="stylesheet" href="app/peers_bar.css?v=2">
 </head>
 <body>
 <div id="top-tabs">
@@ -79,7 +79,7 @@
           <button id="share-copy" type="button">Скопировать ссылку</button>
         </div>
         <p class="sv-sub" id="share-more"></p>
-        <p class="sv-sub">Отсканируйте QR-код камерой или откройте ссылку в браузере. На втором экране будет карта и ваша позиция, если на компьютере включён Live GPS. Если закрыть или свернуть карту на компьютере, горячие клавиши будут управлять картой на втором экране. Ник, друзья, маршрут и метки приходят с компьютера, задавать их на втором устройстве не нужно.</p>
+        <p class="sv-sub">Отсканируйте QR-код камерой или откройте ссылку в браузере. На втором экране будет карта и ваша позиция, если на компьютере включён Live GPS. Если закрыть или свернуть карту на компьютере, горячие клавиши будут управлять картой на втором экране. Ник, друзья, маршрут и метки приходят с компьютера, задавать их на втором устройстве не нужно. Кнопки GPS, «Следить» и «Курс» общие: нажали на одном экране, переключилось на обоих.</p>
       </div>
     </div>
   </div>
@@ -144,7 +144,7 @@
       <div class="seg"><button id="open-3d" title="Открыть это место в 3D">3D-вид этого места</button></div>
       <div class="seg">
         <button id="gps-toggle" title="Включить Live GPS: первый раз обведите мини-карту в игре. Клавишу можно назначить в настройках (по умолчанию Num 1)">📡 Live GPS</button>
-        <button id="gps-follow" style="display:none" title="Карта следует за игроком">Следить</button>
+        <button id="gps-follow" style="display:none" title="Карта следует за тобой или за выбранным другом">Следить</button>
         <button id="gps-rot" style="display:none" title="Крутить карту по курсу (как в навигаторе)">🧭 Курс</button>
       </div>
     </div>
@@ -346,7 +346,8 @@
 <script src="app/share_sync.js?v=1" defer></script>
 <script src="app/marks_sync.js?v=4" defer></script>
 <script src="app/peers.js?v=4" defer></script>
-<script src="app/peers_bar.js?v=1" defer></script>
-<script src="app/map.js?v=46" defer></script>
+<script src="app/peers_bar.js?v=2" defer></script>
+<script src="app/nick.js?v=1" defer></script>
+<script src="app/map.js?v=49" defer></script>
 </body>
 </html>

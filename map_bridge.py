@@ -211,18 +211,97 @@ def _remote_cmds(query: dict) -> dict:
         _REMOTE_SEEN = now
         cmds = [c for n, ts, c in _REMOTE_CMDS if n > after >= 0 and now - ts < 3]
         seq = _CMD_SEQ
-    return {"cmds": cmds, "seq": seq, "lead": lead, "follow": share_view().get("follow", True),
-            "shared": _SHARED["v"]}
+    return {"cmds": cmds, "seq": seq, "lead": lead, "shared": _SHARED["v"]}
 
 
 # Ник, обмен с друзьями, маршрут и метки с карты компьютера: второе устройство показывает их же.
 _SHARED = {"v": 0}
 
 
+_SHARED_TIMER: threading.Timer | None = None
+
+
 def set_shared(data: dict) -> None:
-    global _SHARED
+    global _SHARED, _SHARED_TIMER
     keep = {k: data.get(k) for k in ("name", "url", "on", "marks", "routes")}
     _SHARED = {**keep, "v": time.time_ns() // 1_000_000}
+    # Маршрут «от меня» меняется каждую секунду: пишем на диск не чаще раза в 5 секунд
+    if _SHARED_TIMER is None or not _SHARED_TIMER.is_alive():
+        _SHARED_TIMER = threading.Timer(5, _save_shared)
+        _SHARED_TIMER.daemon = True
+        _SHARED_TIMER.start()
+
+
+def _save_shared() -> None:
+    try:
+        _share_path().with_name("shared.json").write_text(
+            json.dumps(_SHARED, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_shared() -> None:
+    """После перезапуска программы карту на компьютере могут не открыть: берём сохранённое."""
+    global _SHARED
+    try:
+        data = json.loads(_share_path().with_name("shared.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(data, dict) and data.get("v") and not _SHARED["v"]:
+        _SHARED = data
+
+
+def _map_alive() -> bool:
+    """Карта на этом компьютере есть: открыта, свёрнута или работает в обычном браузере."""
+    return bool(_map_window()) or time.time() - _LOCAL_SEEN < 1.5
+
+
+def nick_set() -> bool:
+    """Ник игрока задан. Его присылает карта этого компьютера, см. share_sync.js."""
+    return bool(str(_SHARED.get("name") or "").strip())
+
+
+# Кнопки «Следить», «Курс» и выбранный друг общие для всех карт. Состояние лежит в _SHARE_VIEW, его читают устройства.
+_ADOPT = False      # нажали на устройстве, а карта на компьютере об этом ещё не знает
+
+
+def _button_cmds() -> list[str]:
+    view = share_view()
+    # «Курс» раньше: он сам включает слежение, и порядок наоборот испортил бы «Следить»
+    who = [f"who:{view['who']}"] if "who" in view else []
+    return who + [f"{k}_{'on' if view[k] else 'off'}" for k in ("rot", "follow") if k in view]
+
+
+def set_buttons(query: dict, local: bool) -> dict:
+    global _ADOPT
+    new = {k: query[k][0] == "1" for k in ("follow", "rot") if query.get(k)}
+    if query.get("who"):
+        new["who"] = query["who"][0][:40]       # пустая строка — следим за собой
+    with _SHARE_VIEW_LOCK:
+        _SHARE_VIEW.update(new)
+    if new and not local:
+        _ADOPT = True
+        if _map_alive():
+            with _CMDS_LOCK:
+                _CMDS.extend(_button_cmds())
+    return share_view()
+
+
+def remote_gps(on: bool) -> dict:
+    """Включить или выключить GPS по просьбе второго устройства."""
+    if on and not nick_set():
+        return {"ok": False, "why": "nick"}
+    if on and _read_region() is None:
+        return {"ok": False, "why": "region"}   # область мини-карты выделяют мышкой на компьютере
+    if on != _GPS_ON:
+        if _map_alive():
+            with _CMDS_LOCK:
+                _CMDS.append("gps_start" if on else "gps_stop")     # карта переключит сама, и её кнопка не соврёт
+        elif on:
+            threading.Thread(target=start_gps, daemon=True).start()
+        else:
+            stop_gps()
+    return {"ok": True}
 
 
 _SHARE_VIEW = {}
@@ -299,12 +378,16 @@ def set_share_view(query: dict) -> dict:
             "z": float(one("z")),
             "base": one("base")[:12],
             "follow": one("follow") != "0",
+            "rot": one("rot") == "1",
+            "who": one("who")[:40],
         }
     except ValueError:
         return share_view()
     if not view["map"]:
         return share_view()
+    global _ADOPT
     with _SHARE_VIEW_LOCK:
+        _ADOPT = False
         _SHARE_VIEW.clear()
         _SHARE_VIEW.update(view)
         return dict(_SHARE_VIEW)
@@ -321,6 +404,7 @@ def _load_share() -> None:
     if _SHARE_READY:
         return
     _SHARE_READY = True
+    _load_shared()
     try:
         data = json.loads(_share_path().read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -512,13 +596,17 @@ class _Handler(BaseHTTPRequestHandler):
                 msg = "Трансляция карты выключена или ссылка неверная. Включите её в настройках карты на компьютере."
                 self._send(403, msg.encode("utf-8"), "text/plain; charset=utf-8")
                 return
-            # Запускать GPS и менять трансляцию может только компьютер. Клавиши устройство
-            # получает, когда карта на компьютере закрыта или свёрнута.
+            # Менять трансляцию может только компьютер. Клавиши устройство получает,
+            # когда карта на компьютере закрыта или свёрнута.
             if path == "/api/cmds":
                 query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 self._send(200, json.dumps(_remote_cmds(query)).encode("utf-8"), "application/json; charset=utf-8", cookie)
                 return
-            if path in ("/api/gps/start", "/api/gps/stop", "/api/share", "/api/share/start", "/api/share/stop"):
+            if path in ("/api/gps/start", "/api/gps/stop"):
+                self._send(200, json.dumps(remote_gps(path.endswith("start"))).encode("utf-8"),
+                           "application/json; charset=utf-8", cookie)
+                return
+            if path in ("/api/share", "/api/share/start", "/api/share/stop"):
                 self._send(403, b'{"ok":false}', "application/json; charset=utf-8", cookie)
                 return
         if path == "/api/nav":
@@ -558,6 +646,12 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/version":
             from version import APP_VERSION
             body = json.dumps({"version": APP_VERSION}, ensure_ascii=False).encode("utf-8")
+            self._send(200, body, "application/json; charset=utf-8")
+            return
+
+        if path == "/api/buttons":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+            body = json.dumps(set_buttons(query, local), ensure_ascii=False).encode("utf-8")
             self._send(200, body, "application/json; charset=utf-8")
             return
 
@@ -722,6 +816,10 @@ def open_map() -> None:
         return
     with _CMDS_LOCK:
         _CMDS.clear()       # нажатия, которые прошлое окно не успело забрать
+        if _ADOPT:
+            _CMDS.extend(_button_cmds())    # пока карты не было, кнопки переключили на втором устройстве
+        if _GPS_ON:
+            _CMDS.append("gps_start")       # GPS уже работает: кнопка на карте должна это показать
     import subprocess
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "--map-window"]
@@ -944,6 +1042,13 @@ def stop_gps() -> None:
 def toggle_gps() -> bool:
     if _GPS_ON:
         stop_gps()
+        return False
+    if not nick_set():
+        # Ник спрашивает карта. Она же включит GPS, когда его зададут
+        if not _map_alive():
+            open_map()
+        with _CMDS_LOCK:
+            _CMDS.append("gps_start")
         return False
     return start_gps(reselect=False)
 

@@ -24,3 +24,15 @@ body > #peer-bar { z-index: 9; top: 60px; }
 .pb-arrow { flex: none; font-style: normal; font-weight: 700; color: #ff9a5c; line-height: 1; }
 .pb-arrow[hidden] { display: none; }
 .pb-dist { flex: none; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+
+/* Окно «Задайте игровой никнейм» (nick.js) */
+.nick-back { position: fixed; inset: 0; z-index: 5000; display: flex; align-items: center; justify-content: center; padding: 16px; background: #000a; }
+.nick-box { width: 340px; max-width: 100%; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px #000c; color: var(--ink); }
+.nick-box b { font-size: 16px; }
+.nick-box p { margin: 6px 0 12px; color: var(--mute); }
+.nick-box input { width: 100%; box-sizing: border-box; padding: 9px 10px; background: var(--btn); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; font: 15px "Segoe UI", sans-serif; outline: none; }
+.nick-box input:focus { border-color: var(--acc); }
+.nick-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.nick-row button { padding: 8px 14px; background: var(--btn); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; font: inherit; cursor: pointer; }
+.nick-row .nick-ok { background: var(--acc); border-color: var(--acc); color: #14100c; font-weight: 700; }
+.nick-row .nick-ok:disabled { opacity: .45; cursor: default; }

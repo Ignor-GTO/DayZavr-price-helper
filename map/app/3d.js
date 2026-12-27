@@ -1313,6 +1313,9 @@ function buildGrid3D() {
   scene.add(grid3D);
 }
 
+// За кем следит камера: ник друга или пусто, если за собой
+const who3D = () => (window.DZPeerBar ? DZPeerBar.who() : '');
+let friendPin3D = null;
 function rebuildMarkers() {
   markerLayer.innerHTML = '';
   activePins = [];
@@ -1331,8 +1334,12 @@ function rebuildMarkers() {
       addPin(p.x, p.z, 'm-place ' + (p.type || ''), p.name, maxD, 25);
     }
   }
+  friendPin3D = null;
   if (window.DZPeers) {
-    for (const p of DZPeers.others()) {
+    const f = who3D() && DZPeerBar.track();
+    for (const q of DZPeers.others()) {
+      const watched = !!f && !q.me && q.n === who3D();
+      const p = watched ? { ...q, x: f.x, z: f.z } : q;
       const el = document.createElement('div');
       el.className = p.off ? 'm-pin m-peer off' : 'm-pin m-peer';
       el.textContent = p.n;
@@ -1344,7 +1351,9 @@ function rebuildMarkers() {
       }
       el.style.display = 'none';
       markerLayer.appendChild(el);
-      activePins.push({ x: p.x, y: groundY(p.x, p.z) + 16, z: -p.z, el, maxD: 40000 });
+      const pin = { x: p.x, y: groundY(p.x, p.z) + 16, z: -p.z, el, maxD: 40000 };
+      activePins.push(pin);
+      if (watched) friendPin3D = pin;
     }
   }
   if (F.marks) {
@@ -2636,6 +2645,7 @@ function animate() {
   if (W && STEP) {
     if (walkMode) walkStep(dt); else fly(dt);
     stepGps3D(dt);
+    stepFriend3D();
     syncClipPlanes();
     updateChunks(false);
     camera.getWorldDirection(camDir);
@@ -2733,13 +2743,36 @@ function stepGps3D(dt) {
   if (R && gps3D.course) R.stepCourse(gps3D.course, dt);
   const [x, z] = gps3D.disp;
   const y = typeof groundY === 'function' ? groundY(x, z) : 0;
-  const g = ensureGpsBeacon3D();
+  const g = gps3D.grp || (gps3D.grp = makeBeacon3D(0x00d2ff));
   g.position.set(x, isFinite(y) ? y : 0, -z);
   if (gps3D.course && typeof gps3D.course.arrow === 'number') g.rotation.y = -gps3D.course.arrow * Math.PI / 180;
   g.visible = true;
-  if (gps3D.follow) {
+  if (gps3D.follow && !who3D()) followCam3D(x, z, y, gps3D.course && typeof gps3D.course.shown === 'number' ? gps3D.course.shown : null);
+  gps3D.pos = [x, z];
+  if (performance.now() - navPubAt3D >= 200) updateTurnHint3D();
+}
+
+// Друг, за которым следим: метка, стрелка и камера едут за ним
+let friendGrp3D = null;
+function stepFriend3D() {
+  const f = who3D() ? DZPeerBar.track() : null;
+  if (friendGrp3D) friendGrp3D.visible = !!f;
+  if (!f) return;
+  const y = groundY(f.x, f.z), gy = isFinite(y) ? y : 0;
+  const g = friendGrp3D || (friendGrp3D = makeBeacon3D(0xff2fc4));
+  g.position.set(f.x, gy, -f.z);
+  g.userData.arrow.visible = f.h != null;
+  if (f.h != null) g.rotation.y = -f.h * Math.PI / 180;
+  g.visible = true;
+  if (friendPin3D && (friendPin3D.x !== f.x || friendPin3D.z !== -f.z)) {
+    friendPin3D.x = f.x; friendPin3D.y = gy + 16; friendPin3D.z = -f.z;
+    markersDirty = true;
+  }
+  if (gps3D.follow) followCam3D(f.x, f.z, y, f.h);
+}
+
+function followCam3D(x, z, y, heading) {
     const gy = isFinite(y) ? y : 0;
-    const heading = gps3D.course && typeof gps3D.course.shown === 'number' ? gps3D.course.shown : null;
     const yaw = heading == null ? look.yaw : -heading * Math.PI / 180;
     if (route3D.mode === 'car') {
       if (walkMode && !walkFP && typeof charPos !== 'undefined') {
@@ -2766,18 +2799,14 @@ function stepGps3D(dt) {
     }
     gps3D.lastPos = [x, z];
     markersDirty = true;
-  }
-  gps3D.pos = [x, z];
-  if (performance.now() - navPubAt3D >= 200) updateTurnHint3D();
 }
 
-function ensureGpsBeacon3D() {
-  if (gps3D.grp) return gps3D.grp;
+function makeBeacon3D(color) {
   const g = new THREE.Group();
   // Плоское кольцо под игроком
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(2.4, 3.2, 24),
-    new THREE.MeshBasicMaterial({ color: 0x00d2ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthTest: false })
+    new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthTest: false })
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 1.2;
@@ -2791,7 +2820,7 @@ function ensureGpsBeacon3D() {
   shp.closePath();
   const arrow = new THREE.Mesh(
     new THREE.ShapeGeometry(shp),
-    new THREE.MeshBasicMaterial({ color: 0x00d2ff, side: THREE.DoubleSide, depthTest: false })
+    new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthTest: false })
   );
   arrow.rotation.x = -Math.PI / 2;
   arrow.position.y = 1.5;
@@ -2800,14 +2829,14 @@ function ensureGpsBeacon3D() {
   g.userData.arrow = arrow;
   g.visible = false;
   scene.add(g);
-  gps3D.grp = g;
   return g;
 }
 
 function updateGpsUi3D() {
   const b = $('gps-toggle'), f = $('gps-follow');
-  if (b) { b.classList.toggle('on', gps3D.on); b.textContent = gps3D.on ? '📡 GPS вкл' : '📡 Live GPS'; }
-  if (f) { f.style.display = gps3D.on ? '' : 'none'; f.classList.toggle('on', gps3D.follow); }
+  const on = REMOTE_3D ? !!gps3D.live : gps3D.on;   // GPS работает на компьютере: показываем, как там на самом деле
+  if (b) { b.classList.toggle('on', on); b.textContent = on ? '📡 GPS вкл' : '📡 Live GPS'; }
+  if (f) { f.style.display = gps3D.on || who3D() ? '' : 'none'; f.classList.toggle('on', gps3D.follow); }
 }
 
 async function pollGps3D() {
@@ -2818,7 +2847,8 @@ async function pollGps3D() {
     if (!r.ok) { await r.arrayBuffer(); throw new Error('HTTP ' + r.status); }
     const d = await r.json();
     gps3D.errShown = false;
-    gps3D.live = d.running !== false;
+    const live = d.running !== false;
+    if (live !== gps3D.live) { gps3D.live = live; if (REMOTE_3D) updateGpsUi3D(); }
     if (d.ok && typeof d.x === 'number' && typeof d.z === 'number') {
       const fixTs = typeof d.ts === 'number' && d.ts > 0 ? d.ts : performance.now() / 1000;
       if (gps3D.fixTs && fixTs + 0.001 < gps3D.fixTs) return;
@@ -2864,10 +2894,12 @@ function saveGpsPref3D() {
   } catch {}
 }
 
+const followMode3D = () => setFollowRebuildMode(gps3D.follow && (gps3D.on || !!who3D()));
 function toggleGps3D() {
+  if (!gps3D.on && window.DZNick?.need()) { DZNick.ask(() => { if (!gps3D.on) toggleGps3D(); }); return; }
   gps3D.on = !gps3D.on;
   gps3D.errShown = false;
-  setFollowRebuildMode(gps3D.on && gps3D.follow);
+  followMode3D();
   if (gps3D.on) {
     if (!REMOTE_3D) ping3D('/api/gps/start');
     gps3D.lastPos = null;
@@ -2885,22 +2917,29 @@ function toggleGps3D() {
   if (route3D.fromMe) rebuildRoute3D();
 }
 
+function lookDown3D() {   // камера смотрит на игрока сверху, как её ставит setFollow3D
+  look.yaw = 0; look.pitch = -Math.PI / 4;
+  applyLook();
+}
 // Список друзей (peers_bar.js): показать друга, вернуться к себе, маршрут к другу
 window.DZ_PEER_VIEW = {
-  go(p) {
+  // mine — нажали здесь. Иначе выбор пришёл с другого экрана, и «Следить» придёт оттуда же
+  go(mine) {
     if (walkMode) toggleWalk();
-    gps3D.follow = false;   // иначе камера на следующем кадре вернётся к игроку
-    setFollowRebuildMode(false);
-    updateGpsUi3D();
-    goTo(p.x, p.z, 180);
+    if (mine) gps3D.follow = true;
+    lookDown3D();
+    rebuildMarkers();
+    setFollow3D(gps3D.follow);
+    if (mine) shareFollow3D();
   },
-  home() {
-    if (!gps3D.on || !gps3D.pos) return false;
-    gps3D.follow = false;
-    look.yaw = 0; look.pitch = -Math.PI / 4;   // после взгляда на друга сверху камера снова смотрит на игрока
-    applyLook();
-    $('gps-follow').click();
-    return true;
+  home(quiet) {
+    const here = gps3D.on && gps3D.pos;
+    if (here && !quiet) gps3D.follow = true;
+    if (here && gps3D.follow) lookDown3D();
+    rebuildMarkers();
+    setFollow3D(gps3D.follow);
+    if (!quiet) shareFollow3D();
+    return !!here;
   },
   route: (p) => routeFromMe3D(p.x, p.z),
   rot: () => -look.yaw * 180 / Math.PI,
@@ -2923,7 +2962,18 @@ async function pollCmds3D() {
       else if (c === 'map_gps') $('gps-toggle')?.click();
       else if (c === 'gps_on' || c === 'gps_off') toast(c === 'gps_on' ? '📡 Live GPS включён' : '📡 Live GPS выключен');
       else if (c === 'map_route') toggleRoute3D();
+      else if (c === 'gps_start' || c === 'gps_stop') {
+        if (gps3D.on !== (c === 'gps_start')) toggleGps3D();
+        else ping3D(gps3D.on ? '/api/gps/start' : '/api/gps/stop');
+      }
       else if (c === 'map_follow') $('gps-follow')?.click();
+      else if (c === 'follow_on' || c === 'follow_off') { if (gps3D.follow !== (c === 'follow_on')) $('gps-follow')?.click(); }
+      else if (c === 'rot_on' || c === 'rot_off') {   // «Курс» есть только в 2D: запоминаем для неё
+        try {
+          const prev = JSON.parse(localStorage.getItem(GPS_KEY_3D) || '{}');
+          localStorage.setItem(GPS_KEY_3D, JSON.stringify({ ...prev, rot: c === 'rot_on' }));
+        } catch {}
+      }
       else if (window.DZPeerBar) DZPeerBar.command(c);
     }
   } catch {
@@ -2935,30 +2985,74 @@ async function pollCmds3D() {
 pollCmds3D();
 setInterval(pollCmds3D, 200);
 
-$('gps-toggle')?.addEventListener('click', toggleGps3D);
+// Второе устройство: GPS включается на компьютере
+let hostGpsAt3D = 0;
+async function hostGps3D(on) {
+  if (performance.now() - hostGpsAt3D < 2500) return;   // прошлое нажатие ещё выполняется
+  hostGpsAt3D = performance.now();
+  try {
+    const r = await fetch(on ? '/api/gps/start' : '/api/gps/stop', { cache: 'no-store' });
+    const d = await r.json();
+    if (d.ok) toast(on ? '📡 Включаю GPS на компьютере…' : '📡 Live GPS выключен');
+    else if (d.why === 'nick') toast('Сначала задайте игровой никнейм на компьютере: откройте там карту', 5000);
+    else toast('Сначала включите Live GPS на компьютере: там нужно один раз обвести мини-карту', 5000);
+  } catch { toast('Компьютер не отвечает'); }
+}
+$('gps-toggle')?.addEventListener('click', () => (REMOTE_3D ? hostGps3D(!gps3D.live) : toggleGps3D()));
 $('gps-follow')?.addEventListener('click', () => {
-  gps3D.follow = !gps3D.follow;
-  setFollowRebuildMode(gps3D.on && gps3D.follow);
+  if (REMOTE_3D && gps3D.follow && !gps3D.live && !who3D()) { hostGps3D(true); return; }   // уже включено, не хватает только GPS
+  setFollow3D(!gps3D.follow);
+  shareFollow3D();
+  if (REMOTE_3D && gps3D.follow && !who3D()) {
+    if (!gps3D.live) hostGps3D(true);
+    else if (!gps3D.pos) toast('GPS ещё ищет мини-карту в игре');
+  }
+});
+// «Следить» и выбранный друг общие для компьютера и второго устройства
+let followHold3D = 0;
+function shareFollow3D() {
+  followHold3D = performance.now() + 2500;   // пока компьютер не ответил, его старое состояние не слушаем
+  ping3D('/api/buttons?follow=' + (gps3D.follow ? 1 : 0) + '&who=' + encodeURIComponent(who3D()));
+}
+function setFollow3D(on) {
+  gps3D.follow = on;
+  followMode3D();
   updateGpsUi3D();
   saveGpsPref3D();
-  if (gps3D.follow && gps3D.pos) {
-    const [x, z] = gps3D.pos;
+  const f = who3D() ? DZPeerBar.track() : null;
+  const at = who3D() ? f && [f.x, f.z] : gps3D.pos;
+  gps3D.lastPos = null;
+  if (gps3D.follow && at) {
+    const [x, z] = at;
     const y = typeof groundY === 'function' ? groundY(x, z) : 0;
     camera.position.set(x, (isFinite(y) ? y : 0) + 120, -z + 120);
     gps3D.lastPos = [x, z];
     markersDirty = true;
   }
-});
+}
+async function pollFollow3D() {
+  try {
+    const r = await fetch('/api/view', { cache: 'no-store' });
+    const d = await r.json();
+    if (performance.now() < followHold3D) return;
+    if (typeof d.who === 'string' && window.DZPeerBar) DZPeerBar.setWho(d.who);
+    if (typeof d.follow === 'boolean' && d.follow !== gps3D.follow) setFollow3D(d.follow);
+  } catch {}
+}
+if (REMOTE_3D) setInterval(pollFollow3D, 500);
 
 // Восстановление Live GPS после обновления страницы
 try {
   const gp = JSON.parse(localStorage.getItem(GPS_KEY_3D) || 'null');
   if (gp) {
     if (typeof gp.follow === 'boolean') gps3D.follow = gp.follow;
-    if (gp.on && !REMOTE_3D) setTimeout(toggleGps3D, 500);
+    if (gp.on && !REMOTE_3D) setTimeout(() => { if (!gps3D.on) toggleGps3D(); }, 500);
   }
 } catch {}
 if (REMOTE_3D) setTimeout(() => { if (!gps3D.on) toggleGps3D(); }, 500);
+else shareFollow3D();
+if (who3D()) { followMode3D(); updateGpsUi3D(); }   // пришли из 2D, где смотрели на друга
+window.DZNick?.onSet(() => { if (window.DZPeers && DZPeers.ensureOn()) DZPeers.start(); });
 // Полный экран нужен только на втором устройстве. При переходе 2D/3D браузер его сбрасывает.
 if (REMOTE_3D && document.fullscreenEnabled) {
   $('full-row').style.display = '';
