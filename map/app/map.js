@@ -1148,6 +1148,15 @@
     if (!routeState.off && routeState.fromMe && gps.pos) routeFromMe(); else rebuildRoute();
     toast(routeState.off ? "Маршрут убран. Num 5 — построить снова" : "Маршрут построен заново", 3000);
   }
+  // Num 9: основной маршрут или запасной, если он есть
+  function switchAltRoute() {
+    if (routeState.pts.length < 2) { toast("Маршрута нет"); return; }
+    if (routeState.off) { toast("Маршрут убран. Num 5 — построить снова"); return; }
+    if (!routeAlts || routeAlts.length < 2) { toast("Другого маршрута нет"); return; }
+    routeState.pick = routeState.pick === 1 ? 0 : 1;
+    rebuildRoute();
+    toast(routeState.pick === 1 ? "Альтернативный маршрут" : "Основной маршрут");
+  }
   // Новый маршрут не должен собираться из точек убранного
   function dropHidden() {
     if (routeState.off) { routeState.pts = []; routeState.off = false; }
@@ -1765,6 +1774,11 @@
         if (appCmds === false) toggleRoute();
         return;
       }
+      if (e.code === "Numpad9") {
+        e.preventDefault();
+        if (appCmds === false) switchAltRoute();
+        return;
+      }
       if (window.DZPeerBar && DZPeerBar.KEYS[e.code]) {
         e.preventDefault();
         if (appCmds === false) DZPeerBar.command(DZPeerBar.KEYS[e.code]);
@@ -1904,7 +1918,7 @@
     const R = window.DZ_ROUTER;
     const pos = gps.disp || gps.pos;
     const turn = R && routeRes && pos && gps.on
-      ? R.wrongWay(gps.course, routeRes.pts, pos[0], pos[1], performance.now()) || R.nextTurn(routeRes.pts, pos[0], pos[1]) : null;
+      ? R.wrongWay(gps.course, routeRes.pts, pos[0], pos[1], performance.now()) || R.nextTurn(routeRes.pts, pos[0], pos[1], D.key) : null;
     const show = !!(turn && turn.off <= 45 && turn.dist <= 100);
     const trip = routeTrip();
     const sum = $("#rt-summary");
@@ -2210,6 +2224,7 @@
         else if (c === "follow_on" || c === "follow_off") { if (gps.follow !== (c === "follow_on")) $("#gps-follow")?.click(); }
         else if (c === "rot_on" || c === "rot_off") { if (gps.rot !== (c === "rot_on")) $("#gps-rot")?.click(); }
         else if (c === "map_route") toggleRoute();
+        else if (c === "map_alt") switchAltRoute();
         else if (window.DZPeerBar && DZPeerBar.command(c)) continue;
         else if (c === "map_side") toggleSide(!UI.side);
         else if (c === "map_zin" && map) map.zoomIn();

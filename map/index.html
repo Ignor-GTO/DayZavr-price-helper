@@ -96,6 +96,7 @@
       <li><code>Num 6</code> — Показать следующего друга</li>
       <li><code>Num 7</code> — Вернуться ко мне</li>
       <li><code>Num 8</code> — Маршрут к выбранному другу (или к ближайшему)</li>
+      <li><code>Num 9</code> — Переключить основной и альтернативный маршрут</li>
       <li><code>Num +</code> / <code>Num -</code> — Приблизить / Отдалить карту</li>
     </ul>
   </div>
@@ -216,6 +217,7 @@
         <li><kbd>Num 5</kbd> — убрать маршрут, ещё раз — построить снова</li>
         <li><kbd>Num 6</kbd> — следующий друг, <kbd>Num 7</kbd> — вернуться ко мне</li>
         <li><kbd>Num 8</kbd> — маршрут к другу</li>
+        <li><kbd>Num 9</kbd> — другой маршрут, если он есть</li>
         <li><kbd>Num +</kbd> / <kbd>Num -</kbd> — приблизить и отдалить</li>
       </ul>
       <p class="note">Эти клавиши работают, пока открыт DayzHelper. Сменить их можно в меню цен, раздел «Клавиши».</p>
@@ -335,7 +337,7 @@
 <script src="data/detected.js"></script>
 <script src="data/loot_catalog.js"></script>
 <script src="data/roads_chernarus.js?v=4"></script>
-<script src="app/router.js?v=11"></script>
+<script src="app/router.js?v=13"></script>
 <script>
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
@@ -349,6 +351,6 @@
 <script src="app/peers.js?v=4" defer></script>
 <script src="app/peers_bar.js?v=2" defer></script>
 <script src="app/nick.js?v=1" defer></script>
-<script src="app/map.js?v=51" defer></script>
+<script src="app/map.js?v=53" defer></script>
 </body>
 </html>

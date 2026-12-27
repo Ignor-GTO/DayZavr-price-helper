@@ -98,6 +98,11 @@ window.addEventListener('keydown', e => {
     if (appCmds === false) $('hud').classList.toggle('collapsed');
     return;
   }
+  if (e.code === 'Numpad9') {
+    e.preventDefault();
+    if (appCmds === false) switchAltRoute3D();
+    return;
+  }
   if (window.DZPeerBar && DZPeerBar.KEYS[e.code]) {
     e.preventDefault();
     if (appCmds === false) DZPeerBar.command(DZPeerBar.KEYS[e.code]);
@@ -2095,6 +2100,15 @@ function toggleRoute3D() {
   if (!route3D.off && route3D.fromMe && gps3D.pos) routeFromMe3D(); else rebuildRoute3D();
   toast(route3D.off ? 'Маршрут убран. Num 5 — построить снова' : 'Маршрут построен заново', 3000);
 }
+// Num 9: основной маршрут или запасной, если он есть
+function switchAltRoute3D() {
+  if (route3D.pts.length < 2) { toast('Маршрута нет'); return; }
+  if (route3D.off) { toast('Маршрут убран. Num 5 — построить снова'); return; }
+  if (!route3DAlts || route3DAlts.length < 2) { toast('Другого маршрута нет'); return; }
+  route3D.pick = route3D.pick === 1 ? 0 : 1;
+  rebuildRoute3D();
+  toast(route3D.pick === 1 ? 'Альтернативный маршрут' : 'Основной маршрут');
+}
 // Новый маршрут не должен собираться из точек убранного
 function dropHidden3D() {
   if (route3D.off) { route3D.pts = []; route3D.off = false; }
@@ -2827,7 +2841,7 @@ function updateTurnHint3D() {
   const R = window.DZ_ROUTER;
   const pos = gps3D.disp || gps3D.pos;
   const turn = R && route3DRes && pos && gps3D.on
-    ? R.wrongWay(gps3D.course, route3DRes.pts, pos[0], pos[1], performance.now()) || R.nextTurn(route3DRes.pts, pos[0], pos[1]) : null;
+    ? R.wrongWay(gps3D.course, route3DRes.pts, pos[0], pos[1], performance.now()) || R.nextTurn(route3DRes.pts, pos[0], pos[1], KEY) : null;
   const show = !!(turn && turn.off <= 45 && turn.dist <= 100);
   const trip = routeTrip3D();
   const sum = $('rt-summary');
@@ -3072,6 +3086,7 @@ async function pollCmds3D() {
       else if (c === 'map_gps') $('gps-toggle')?.click();
       else if (c === 'gps_on' || c === 'gps_off') toast(c === 'gps_on' ? '📡 Live GPS включён' : '📡 Live GPS выключен');
       else if (c === 'map_route') toggleRoute3D();
+      else if (c === 'map_alt') switchAltRoute3D();
       else if (c === 'gps_start' || c === 'gps_stop') {
         if (gps3D.on !== (c === 'gps_start')) toggleGps3D();
         else ping3D(gps3D.on ? '/api/gps/start' : '/api/gps/stop');

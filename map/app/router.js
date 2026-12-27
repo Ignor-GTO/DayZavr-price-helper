@@ -304,15 +304,15 @@
     return best;
   }
 
-  function buildManeuvers(pts, places) {
+  function buildManeuvers(pts, places, key) {
     if (pts.length < 2) return [];
-    const out = [];
-    let acc = 0, lastTown = '';
+    const events = [];
+    let along = 0, lastTown = '';
     const bearing = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
     for (let i = 1; i < pts.length - 1; i++) {
       const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
-      acc += d;
-      if (acc < 60) continue;
+      along += d;
+      if (along < 60) continue;
       // Считаем угол поворота на окне ~25 м до и после точки
       let a = i - 1;
       while (a > 0 && Math.hypot(pts[i].x - pts[a].x, pts[i].z - pts[a].z) < 25) a--;
@@ -328,14 +328,28 @@
         const town = nearestPlace(places, pts[i].x, pts[i].z, 400);
         const townTxt = town && town !== lastTown ? ` (${town})` : '';
         if (town) lastTown = town;
-        out.push({ x: pts[i].x, z: pts[i].z, dir, dist: acc, text: `${word} на ${CLS_NAME[cls] || 'дорогу'}${townTxt}` });
-        acc = 0;
+        events.push({ x: pts[i].x, z: pts[i].z, dir, along, text: `${word} на ${CLS_NAME[cls] || 'дорогу'}${townTxt}` });
       }
     }
+    if (key) {
+      for (const fork of routeForks(key, pts)) {
+        if (events.some((ev) => Math.hypot(ev.x - fork.x, ev.z - fork.z) < 22)) continue;
+        events.push({ x: fork.x, z: fork.z, dir: fork.dir, along: fork.along, text: fork.text });
+      }
+    }
+    events.sort((a, b) => a.along - b.along);
+    const out = [];
+    let prevAlong = 0;
+    for (const ev of events) {
+      if (out.length && ev.along - prevAlong < 35) continue;
+      out.push({ x: ev.x, z: ev.z, dir: ev.dir, dist: ev.along - prevAlong, text: ev.text });
+      prevAlong = ev.along;
+    }
     const end = pts[pts.length - 1], prev = pts[pts.length - 2];
-    acc += Math.hypot(end.x - prev.x, end.z - prev.z);   // цикл выше до последнего отрезка не доходит
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
     const endTown = nearestPlace(places, end.x, end.z, 500);
-    out.push({ x: end.x, z: end.z, dir: '🏁', dist: acc, text: endTown ? `Прибытие (${endTown})` : 'Прибытие в точку назначения' });
+    out.push({ x: end.x, z: end.z, dir: '🏁', dist: Math.max(0, total - prevAlong), text: endTown ? `Прибытие (${endTown})` : 'Прибытие в точку назначения' });
     return out;
   }
 
@@ -436,7 +450,7 @@
     return {
       pts, segs, dist, nodes,
       eta: { car: tCar, run: dist / 5.5, walk: dist / 2.3 },
-      maneuvers: buildManeuvers(pts, places),
+      maneuvers: buildManeuvers(pts, places, key),
       mode,
     };
   }
@@ -596,20 +610,154 @@
       text,
     };
   }
-  function nextTurn(pts, x, z) {
+  // Выходы из пятна перекрёстка: сетка часто режет одну развилку на несколько узлов.
+  function clusterExits(g, x, z) {
+    const inside = [];
+    const gx = (x / CELL) | 0, gz = (z / CELL) | 0;
+    for (let ix = gx - 1; ix <= gx + 1; ix++) {
+      for (let iz = gz - 1; iz <= gz + 1; iz++) {
+        const bucket = g.grid.get((ix << 12) | iz);
+        if (!bucket) continue;
+        for (const u of bucket) {
+          if (g.adj[u].length && Math.hypot(g.n[u * 2] - x, g.n[u * 2 + 1] - z) <= 16) inside.push(u);
+        }
+      }
+    }
+    const set = new Set(inside);
+    const outs = [];
+    for (const u of inside) {
+      const adj = g.adj[u];
+      for (let k = 0; k < adj.length; k += 3) {
+        const v = adj[k];
+        if (set.has(v)) continue;
+        let prev = u, cur = v;
+        let cx = g.n[cur * 2], cz = g.n[cur * 2 + 1];
+        // До 22 м берём направление выхода, дальше идём до 40 м: две линии одной дороги к этому месту ещё рядом, а настоящая ветка уже отходит.
+        let hx = cx, hz = cz, headed = false;
+        for (let step = 0; step < 16; step++) {
+          const here = Math.hypot(cx - x, cz - z);
+          if (!headed && here >= 22) { hx = cx; hz = cz; headed = true; }
+          if (here >= 40) break;
+          let next = -1, best = here;
+          const near = g.adj[cur];
+          for (let i = 0; i < near.length; i += 3) {
+            const w = near[i];
+            if (w === prev) continue;
+            const d = Math.hypot(g.n[w * 2] - x, g.n[w * 2 + 1] - z);
+            if (d > best + 0.4) { best = d; next = w; }
+          }
+          if (next < 0) break;
+          prev = cur;
+          cur = next;
+          cx = g.n[cur * 2]; cz = g.n[cur * 2 + 1];
+        }
+        if (!headed) { hx = cx; hz = cz; }
+        const len = Math.hypot(cx - x, cz - z);
+        if (len < 34) continue;
+        const heading = headingOf({ x, z }, { x: hx, z: hz });
+        if (outs.some((o) => Math.abs(angDelta(o.heading, heading)) < 28 || Math.hypot(o.x - cx, o.z - cz) < 16)) continue;
+        outs.push({ heading, len, x: cx, z: cz });
+      }
+    }
+    return outs;
+  }
+  let forkLast = null;
+  // Развилка: две дороги уходят вперёд, а линия маршрута сама почти не поворачивает.
+  function routeForks(key, pts) {
+    if (forkLast && forkLast.key === key && forkLast.pts === pts) return forkLast.list;
+    const g = buildGraph(key);
+    const list = [];
+    if (g && pts && pts.length > 2) {
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      // Упрощение оставляет длинные прямые без вершин, а развилка часто стоит посередине отрезка.
+      for (let along = 12; along <= total - 12; along += 8) {
+        const here = pointAlong(pts, along);
+        const x = here.x, z = here.z;
+        if (list.some((f) => Math.hypot(f.x - x, f.z - z) < 28)) continue;
+        const branches = clusterExits(g, x, z);
+        if (branches.length < 3) continue;
+        const before = pointAlong(pts, Math.max(0, along - 22));
+        const after = pointAlong(pts, along + 22);
+        const hin = headingOf(before, here);
+        const hout = headingOf(here, after);
+        const back = (hin + 180) % 360;
+        let arrive = 0, arriveD = 999;
+        branches.forEach((b, idx) => {
+          const d = Math.abs(angDelta(back, b.heading));
+          if (d < arriveD) { arriveD = d; arrive = idx; }
+        });
+        if (arriveD > 55) continue;
+        const forward = branches.filter((_, idx) => idx !== arrive);
+        if (forward.length < 2) continue;
+        let chosen = forward[0], chosenD = 999;
+        for (const b of forward) {
+          const d = Math.abs(angDelta(hout, b.heading));
+          if (d < chosenD) { chosenD = d; chosen = b; }
+        }
+        if (chosenD > 40) continue;
+        let straight = forward[0], straightD = 999;
+        for (const b of forward) {
+          const d = Math.abs(angDelta(hin, b.heading));
+          if (d < straightD) { straightD = d; straight = b; }
+        }
+        const other = forward.some((b) => b !== chosen
+          && Math.abs(angDelta(hin, b.heading)) <= 80
+          && Math.abs(angDelta(chosen.heading, b.heading)) >= 32
+          && Math.hypot(b.x - chosen.x, b.z - chosen.z) >= 12);
+        if (!other) continue;
+        const ang = angDelta(hin, chosen.heading);
+        let text, dir, arrow;
+        if (Math.abs(angDelta(straight.heading, chosen.heading)) < 25 && Math.abs(ang) < TURN_DEG) {
+          text = 'Прямо'; dir = '↑'; arrow = 0;
+        } else if (Math.abs(ang) >= TURN_DEG) {
+          const right = ang > 0, mag = Math.abs(ang);
+          text = mag >= 155 ? 'Развернитесь'
+            : mag > 115 ? (right ? 'Резко направо' : 'Резко налево')
+            : mag >= 70 ? (right ? 'Направо' : 'Налево')
+            : (right ? 'Плавно направо' : 'Плавно налево');
+          dir = right ? '→' : '←';
+          arrow = ang;
+        } else {
+          const right = angDelta(straight.heading, chosen.heading) > 0;
+          text = right ? 'Правее' : 'Левее';
+          dir = right ? '→' : '←';
+          arrow = right ? Math.max(28, Math.abs(ang)) : -Math.max(28, Math.abs(ang));
+        }
+        list.push({
+          x, z, along,
+          ang: arrow, dir, text,
+        });
+      }
+    }
+    forkLast = { key, pts, list };
+    return list;
+  }
+  function nextTurn(pts, x, z, key) {
     const loc = locateOnRoute(pts, x, z);
     if (!loc) return null;
-    let along = 0;
+    let along = 0, turn = null;
     for (let i = 1; i < pts.length - 1; i++) {
       along += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
       if (along + 8 < loc.along) continue;
-      const turn = turnAt(pts, i);
-      if (!turn) continue;
+      const cand = turnAt(pts, i);
+      if (!cand) continue;
       const dist = along - loc.along;
       if (dist < -12) continue;
-      return { ...turn, dist: Math.max(0, dist), off: loc.off };
+      turn = { ...cand, dist: Math.max(0, dist), off: loc.off };
+      break;
     }
-    return null;
+    if (!key) return turn;
+    let fork = null;
+    for (const item of routeForks(key, pts)) {
+      const dist = item.along - loc.along;
+      if (dist < -12) continue;
+      fork = { ...item, dist: Math.max(0, dist), off: loc.off };
+      break;
+    }
+    if (!fork) return turn;
+    if (!turn || fork.dist + 18 < turn.dist) return fork;
+    return turn;
   }
   function pointAlong(pts, along) {
     let acc = 0;
