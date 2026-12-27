@@ -1370,7 +1370,7 @@ function rebuildMarkers() {
           tip.appendChild(nd);
         }
         const sm = document.createElement('small');
-        sm.textContent = sharedMark ? `${grid(m.x)} ${grid(m.z)} · метка друга` : `${grid(m.x)} ${grid(m.z)} · клик — редактировать`;
+        sm.textContent = sharedMark ? `${grid(m.x)} ${grid(m.z)} · метка ${m.owner === 'с компьютера' ? m.owner : 'друга'}` : `${grid(m.x)} ${grid(m.z)} · клик — редактировать`;
         tip.appendChild(sm);
         el.appendChild(tip);
         if (m.color) el.style.borderColor = m.color;
@@ -1547,7 +1547,7 @@ function initFilters() {
     try { list = JSON.parse(localStorage.getItem('dzmap.marks.' + KEY) || '[]'); } catch {}
     if (list.length && confirm(`Удалить все метки на карте (${list.length})?`)) {
       localStorage.setItem('dzmap.marks.' + KEY, '[]');
-      if (window.DZMarks) DZMarks.clear(KEY).catch(() => {});
+      if (window.DZMarks) DZMarks.clear(KEY, list.map((m) => m.id)).catch(() => {});
       rebuildMarkers();
       toast('Все метки удалены');
     }
@@ -2553,7 +2553,7 @@ async function main() {
   loadMapData().then(() => {
     if (MAP_DATA) { initFilters(); rebuildMarkers(); restoreLootHi3(); }
     window.DZ_PEER_POS = () => {
-      if (!gps3D.on || !gps3D.pos) return null;
+      if (!gps3D.on || !gps3D.pos || (REMOTE_3D && !gps3D.live)) return null;
       const heading = gps3D.course && typeof gps3D.course.arrow === 'number' ? gps3D.course.arrow : null;
       return { x: gps3D.pos[0], z: gps3D.pos[1], h: heading };
     };
@@ -2564,7 +2564,7 @@ async function main() {
     if (window.DZMarks) {
       DZMarks.onChange(() => rebuildMarkers());
       DZMarks.start(KEY);
-      if (localStorage.getItem('dzmap.peer_on') === '1') {
+      if (window.DZPeers ? DZPeers.enabled() : localStorage.getItem('dzmap.peer_on') === '1') {
         let own = [];
         try { own = JSON.parse(localStorage.getItem('dzmap.marks.' + KEY) || '[]'); } catch {}
         DZMarks.publishAll(KEY, own).catch(() => {});
@@ -2572,6 +2572,16 @@ async function main() {
     }
     const saved = window.DZ_ROUTER && DZ_ROUTER.loadSaved(KEY);
     if (saved && saved.pts && saved.pts.length) { route3D = saved; rebuildRoute3D(); }
+    // Трансляция: на компьютере поменялись ник, метки или маршрут
+    window.DZShare?.onChange((peerChanged) => {
+      if (peerChanged) { window.DZPeers?.start(); window.DZMarks?.start(KEY); }
+      rebuildMarkers();
+      if (window.DZ_ROUTER && DZShare.takeRoute(KEY)) {
+        route3D = DZ_ROUTER.loadSaved(KEY) || { pts: [], mode: 'car' };
+        gps3D.reach = {};
+        rebuildRoute3D();
+      }
+    });
   });
   setInterval(saveHash, 1000);
   setInterval(releaseUnused, 10000);
@@ -2808,6 +2818,7 @@ async function pollGps3D() {
     if (!r.ok) { await r.arrayBuffer(); throw new Error('HTTP ' + r.status); }
     const d = await r.json();
     gps3D.errShown = false;
+    gps3D.live = d.running !== false;
     if (d.ok && typeof d.x === 'number' && typeof d.z === 'number') {
       const fixTs = typeof d.ts === 'number' && d.ts > 0 ? d.ts : performance.now() / 1000;
       if (gps3D.fixTs && fixTs + 0.001 < gps3D.fixTs) return;
@@ -2897,21 +2908,28 @@ window.DZ_PEER_VIEW = {
 };
 
 // Num 4 из приложения: та же команда, что сворачивает боковую панель на 2D
+let cmdSeq3D = -1, cmdBusy3D = false;
 async function pollCmds3D() {
+  if (cmdBusy3D) return;   // по Wi-Fi ответ идёт дольше 200 мс: второй запрос принёс бы ту же команду
+  cmdBusy3D = true;
   try {
-    const r = await fetch('/api/cmds', { cache: 'no-store' });
+    const r = await fetch(REMOTE_3D ? '/api/cmds?after=' + cmdSeq3D : '/api/cmds', { cache: 'no-store' });
     if (!r.ok) { await r.arrayBuffer(); if (appCmds !== true) appCmds = false; return; }
     appCmds = true;
     const d = await r.json();
+    if (REMOTE_3D) { cmdSeq3D = d.seq ?? -1; window.DZShare?.note(d); }
     for (const c of (d.cmds || [])) {
       if (c === 'map_side') $('hud').classList.toggle('collapsed');
       else if (c === 'map_gps') $('gps-toggle')?.click();
+      else if (c === 'gps_on' || c === 'gps_off') toast(c === 'gps_on' ? '📡 Live GPS включён' : '📡 Live GPS выключен');
       else if (c === 'map_route') toggleRoute3D();
       else if (c === 'map_follow') $('gps-follow')?.click();
       else if (window.DZPeerBar) DZPeerBar.command(c);
     }
   } catch {
     if (appCmds !== true) appCmds = false;
+  } finally {
+    cmdBusy3D = false;
   }
 }
 pollCmds3D();
@@ -2941,6 +2959,19 @@ try {
   }
 } catch {}
 if (REMOTE_3D) setTimeout(() => { if (!gps3D.on) toggleGps3D(); }, 500);
+// Полный экран нужен только на втором устройстве. При переходе 2D/3D браузер его сбрасывает.
+if (REMOTE_3D && document.fullscreenEnabled) {
+  $('full-row').style.display = '';
+  $('btnFull').onclick = () => {
+    $('btnFull').blur();
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  };
+  document.addEventListener('fullscreenchange', () => {
+    $('btnFull').classList.toggle('on', !!document.fullscreenElement);
+    $('btnFull').textContent = document.fullscreenElement ? 'Выйти из полного экрана' : 'Во весь экран';
+  });
+}
 
 main().catch(err => { statusEl.textContent = 'Ошибка: ' + err.message; console.error(err); });
 if (!RENDER) animate();

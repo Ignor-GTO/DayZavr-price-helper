@@ -218,6 +218,16 @@ code { background: #1c1b1a; padding: 1px 4px; border-radius: 3px; }
 .tb-win button { width: 28px; height: 26px; border: 1px solid #343230; border-radius: 5px; background: #141519; color: #d8d2ca; font: 600 12px "Segoe UI", sans-serif; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .tb-win button:hover { background: #241c18; color: #fff; }
 .tb-win button.cls:hover { background: #a83224; border-color: #ff7a2f; color: #fff; }
+.tb-win button[hidden] { display: none; }
+.tb-win button.on { background: #3a2418; border-color: #ff7a2f; color: #ff7a2f; }
+.tb-win #win-link { width: auto; padding: 0 9px; gap: 6px; }
+/* На втором устройстве окном управляет его браузер: эти три кнопки там ничего не делали */
+body.remote-map #win-min, body.remote-map #win-max, body.remote-map #win-close { display: none; }
+#link-help { position: fixed; z-index: 5000; top: 58px; right: 10px; width: min(320px, calc(100vw - 20px)); padding: 14px 16px; background: #141519; border: 1px solid #ff7a2f; border-radius: 8px; box-shadow: 0 10px 30px #000a; color: #f3efe8; font: 13px/1.45 "Segoe UI", sans-serif; }
+#link-help[hidden], #link-drag[hidden] { display: none; }
+#link-help p { margin: 8px 0; }
+#link-help .lh-note { color: #979490; font-size: 12px; }
+#link-drag { display: block; margin: 10px 0; padding: 12px; border: 1px dashed #ff7a2f; border-radius: 6px; background: #3a2418; color: #f3efe8; font-weight: 700; text-align: center; text-decoration: none; cursor: grab; }
 #top-tabs .tt { background: #141519; color: #979490; border: 1px solid #343230; border-radius: 5px; padding: 5px 12px; font: 600 13px "Segoe UI", sans-serif; cursor: pointer; }
 #top-tabs .tt:hover { color: #f3efe8; border-color: #6a5648; }
 #top-tabs .tt.on { background: #3a2418; color: #f3efe8; border-color: #ff7a2f; }
@@ -235,6 +245,7 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .sv-actions .chk { margin: 0; font-size: 13px; font-weight: 600; }
 .sv-actions button { background: #ff7a2f; color: #1a100c; border: 1px solid #ff7a2f; border-radius: 6px; padding: 8px 16px; font: 600 13px "Segoe UI", sans-serif; cursor: pointer; }
 .sv-actions button:hover { background: #ff8d4d; }
+.sv-card input:disabled, .sv-actions button:disabled { opacity: .5; cursor: default; }
 .sv-status { font-size: 13px; color: #979490; }
 .sv-keys { margin: 0; padding-left: 18px; font-size: 13px; color: #d8d2ca; line-height: 1.7; }
 .sv-share { display: flex; gap: 16px; align-items: flex-start; margin-top: 16px; }
@@ -250,6 +261,9 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
   #top-tabs { flex-wrap: wrap; min-height: 0; padding: 5px 8px; }
   #tb-clock { display: none; }
   #top-tabs .tb-win { display: none; }
+  body.remote-map #top-tabs .tb-win { display: flex; margin-left: auto; }
+  #win-link span { display: none; }
+  #link-help { top: 84px; }
   #top-tabs .tt { padding: 5px 8px; }
   .tb-drag { display: none; }
   #app { position: relative; }

@@ -7,15 +7,18 @@
   let mapKey = "";
   let busy = false;
 
-  const me = () => (localStorage.getItem("dzmap.name") || "Игрок").slice(0, 20);
-  const url = () => localStorage.getItem("dzmap.sheet_url") || DEFAULT_URL;
-  const sharing = () => localStorage.getItem("dzmap.peer_on") === "1";
+  // На устройстве с трансляцией — ник и обмен хозяина карты
+  const host = () => (window.DZShare ? DZShare.peer() : null);
+  const me = () => (host()?.name || localStorage.getItem("dzmap.name") || "Игрок").slice(0, 20);
+  const url = () => (host() ? host().url : localStorage.getItem("dzmap.sheet_url")) || DEFAULT_URL;
+  const sharing = () => host() ? host().on : localStorage.getItem("dzmap.peer_on") === "1";
   const sharedKey = (key) => "dzmap.shared_marks." + key;
 
   function shared(key) {
-    if (!sharing()) return [];
-    try { return JSON.parse(localStorage.getItem(sharedKey(key || mapKey)) || "[]"); }
-    catch { return []; }
+    const own = window.DZShare ? DZShare.marks(key || mapKey) : [];   // метки хозяина трансляции
+    if (!sharing()) return own;
+    try { return own.concat(JSON.parse(localStorage.getItem(sharedKey(key || mapKey)) || "[]")); }
+    catch { return own; }
   }
 
   function accept(list, key) {
@@ -23,7 +26,7 @@
     const rows = (Array.isArray(list) ? list : []).filter((m) =>
       m && m.map === key && m.owner && m.owner !== mine && isFinite(m.x) && isFinite(m.z));
     localStorage.setItem(sharedKey(key), JSON.stringify(rows));
-    if (key === mapKey) listeners.forEach((fn) => { try { fn(rows); } catch (e) {} });
+    if (key === mapKey) listeners.forEach((fn) => { try { fn(); } catch (e) {} });
   }
 
   async function call(params) {
@@ -77,8 +80,12 @@
     accept(d.marks, key);
   }
 
-  async function clear(key) {
+  async function clear(key, ids) {
     if (!sharing()) return;
+    if (host()) {   // под этим ником в таблице и метки компьютера: убираем только свои
+      for (const id of ids || []) if (id) await remove(key, id);
+      return;
+    }
     const d = await call({ mw: "1", n: me(), map: key, mk: "1" });
     if (!Array.isArray(d.marks)) throw new Error("таблица ещё не принимает метки");
     accept(d.marks, key);
@@ -103,7 +110,7 @@
   }
 
   async function publishMine() {
-    const name = (localStorage.getItem("dzmap.name") || "").trim();
+    const name = host()?.name || (localStorage.getItem("dzmap.name") || "").trim();
     if (!name) throw new Error("сначала задай ник");
     localStorage.setItem("dzmap.peer_on", "1");
     let n = 0;
@@ -130,7 +137,7 @@
     if (timer) { clearInterval(timer); timer = null; }
     if (!sharing() || !mapKey) {
       if (mapKey) localStorage.removeItem(sharedKey(mapKey));
-      listeners.forEach((fn) => { try { fn([]); } catch (e) {} });
+      listeners.forEach((fn) => { try { fn(); } catch (e) {} });
       return;
     }
     const tick = () => { pull(mapKey).catch(() => {}); };

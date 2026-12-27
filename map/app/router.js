@@ -427,6 +427,7 @@
     return `${Math.floor(m / 60)} ч ${m % 60} мин`;
   }
   function loadSaved(key) {
+    if (window.DZShare) DZShare.takeRoute(key);   // на втором устройстве — маршрут с компьютера
     try { return JSON.parse(localStorage.getItem('dzmap.route.' + key) || 'null'); } catch { return null; }
   }
   function saveRoute(key, state) {

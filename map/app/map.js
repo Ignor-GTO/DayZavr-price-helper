@@ -1508,7 +1508,7 @@
       const q = new URLSearchParams({
         set: "1", map: D.key, zoom: String(map.getZoom()),
         x: String(Math.round(c.lng)), z: String(Math.round(c.lat)),
-        base: UI.base || "",
+        base: UI.base || "", follow: gps.follow ? "1" : "0",
       });
       ping("/api/view?" + q.toString());
     }, 80);
@@ -1583,9 +1583,10 @@
     $("#mark-import").addEventListener("change", importMarks);
     $("#mark-clear").addEventListener("click", () => {
       if (marks.length && confirm(`Удалить все метки на карте ${D.title} (${marks.length})?`)) {
+        const ids = marks.map((m) => m.id);
         marks = [];
         saveMarks();
-        if (window.DZMarks) DZMarks.clear(D.key).catch(() => {});
+        if (window.DZMarks) DZMarks.clear(D.key, ids).catch(() => {});
       }
     });
 
@@ -1888,6 +1889,7 @@
     if (b) { b.classList.toggle("on", gps.on); b.textContent = gps.on ? "📡 GPS вкл" : "📡 Live GPS"; }
     if (f) { f.style.display = gps.on ? "" : "none"; f.classList.toggle("on", gps.follow); }
     if (r) { r.style.display = gps.on ? "" : "none"; r.classList.toggle("on", gps.rot); }
+    publishView();
   }
 
   async function pollGps() {
@@ -1898,6 +1900,7 @@
       if (!r.ok) { await r.arrayBuffer(); throw new Error("HTTP " + r.status); }
       const d = await r.json();
       gps.errShown = false;
+      if (!d.ok) gps.live = d.running !== false;
       if (d.ok && typeof d.x === "number" && typeof d.z === "number") {
         const fixTs = typeof d.ts === "number" && d.ts > 0 ? d.ts : performance.now() / 1000;
         if (gps.fixTs && fixTs + 0.001 < gps.fixTs) return;
@@ -1918,6 +1921,7 @@
           gps.fixTs = fixTs;
         }
         gps.pos = [d.x, d.z];
+        gps.live = d.running !== false;
         gps.heading = typeof d.heading === "number" ? d.heading : null;
         if (window.DZ_ROUTER) {
           if (!gps.course) gps.course = DZ_ROUTER.createCourse();
@@ -1989,14 +1993,34 @@
   });
 
   // Горячие клавиши из приложения DayZavrPrices (Num 1/2/3, Num +/- — настраиваются в «Клавиши»)
+  // На устройстве с трансляцией команды приходят, пока карта на компьютере закрыта или свёрнута.
+  let cmdSeq = -1, cmdBusy = false, lead = false, rotBefore = false;
+  function setLead(on, follow) {
+    if (on === lead) return;
+    lead = on;
+    if (on) {
+      rotBefore = gps.rot;
+      if (follow) gps.follow = true;   // компьютер вёл карту за игроком — продолжаем сами
+    } else {
+      gps.follow = false;              // видом снова управляет компьютер
+      viewSeen = "";                   // его вид мог прийти раньше и сбиться слежением — применяем ещё раз
+      gps.rot = rotBefore;
+      if (!gps.rot) setMapRotation(0);
+    }
+    updateGpsUi();
+  }
   async function pollCmds() {
+    if (cmdBusy) return;   // по Wi-Fi ответ идёт дольше 200 мс: второй запрос принёс бы ту же команду
+    cmdBusy = true;
     try {
-      const r = await fetch("/api/cmds", { cache: "no-store" });
+      const r = await fetch(REMOTE ? "/api/cmds?after=" + cmdSeq : "/api/cmds", { cache: "no-store" });
       if (!r.ok) { await r.arrayBuffer(); if (appCmds !== true) appCmds = false; return; }
       appCmds = true;
       const d = await r.json();
+      if (REMOTE) { cmdSeq = d.seq ?? -1; setLead(!!d.lead, d.follow); window.DZShare?.note(d); }
       for (const c of (d.cmds || [])) {
         if (c === "map_gps") toggleGps();
+        else if (c === "gps_on" || c === "gps_off") toast(c === "gps_on" ? "📡 Live GPS включён" : "📡 Live GPS выключен");
         else if (c === "map_follow") $("#gps-follow")?.click();
         else if (c === "map_rot") $("#gps-rot")?.click();
         else if (c === "map_route") toggleRoute();
@@ -2007,6 +2031,8 @@
       }
     } catch {
       if (appCmds !== true) appCmds = false;
+    } finally {
+      cmdBusy = false;
     }
   }
   pollCmds();
@@ -2026,7 +2052,8 @@
   const DEFAULT_SHEET_URL = "https://script.google.com/macros/s/AKfycbwajvOF4DD0xLyCGlLMEnQVvjFVxOGPWPcY7LuW316L7VkFJMLo6hO2iz7127U3Km2R8w/exec";
   const peer = { layer: null };
   window.DZ_PEER_POS = () => {
-    if (!gps.on || !gps.pos) return null;
+    // Второе устройство само GPS не выключает: смотрим, работает ли он на компьютере
+    if (!gps.on || !gps.pos || (REMOTE && !gps.live)) return null;
     return { x: gps.pos[0], z: gps.pos[1], h: typeof gps.heading === "number" ? gps.heading : null };
   };
   function updatePeerMarkers() {
@@ -2078,7 +2105,7 @@
   };
   function refreshPeerButton() {
     const btn = $("#peer-sync");
-    const on = localStorage.getItem("dzmap.peer_on") === "1";
+    const on = window.DZPeers ? DZPeers.enabled() : localStorage.getItem("dzmap.peer_on") === "1";
     if (btn) btn.textContent = on ? "Выключить обмен" : "Включить обмен";
   }
   function setPeerOn(on) {
@@ -2163,6 +2190,32 @@
     catch { $("#share-url")?.select(); }
   });
   if (!REMOTE) loadShare();
+  // Трансляция: ник и обмен задаются на компьютере, здесь их только видно
+  const ownPeer = [$("#peer-name")?.value || "", $("#peer-url")?.value || ""];
+  function showHostPeer() {
+    const h = window.DZShare ? DZShare.peer() : null;
+    if (!REMOTE || !$("#peer-name")) return;
+    $("#peer-name").value = h ? h.name : ownPeer[0];
+    $("#peer-url").value = h ? h.url || DEFAULT_SHEET_URL : ownPeer[1];
+    for (const id of ["#peer-name", "#peer-url", "#peer-sync"]) $(id).disabled = !!h;
+    $("#peer-host").hidden = !h;
+    refreshPeerButton();
+  }
+  showHostPeer();
+  window.DZShare?.onChange((peerChanged) => {
+    if (peerChanged) {
+      showHostPeer();
+      window.DZPeers?.start();
+      if (D) window.DZMarks?.start(D.key);
+    }
+    if (!map || !D) return;
+    drawMarks();
+    if (window.DZ_ROUTER && DZShare.takeRoute(D.key)) {
+      routeState = DZ_ROUTER.loadSaved(D.key) || { pts: [], mode: "car" };
+      gps.reach = {};
+      rebuildRoute();
+    }
+  });
   if (window.DZPeers) DZPeers.onChange(() => updatePeerMarkers());
   if (window.DZMarks) DZMarks.onChange(() => { if (map) drawMarks(); });
   if (window.DZPeers && DZPeers.ensureOn()) setPeerOn(true);
@@ -2279,6 +2332,49 @@
   $("#win-max")?.addEventListener("click", () => window.pywebview?.api?.toggle_max());
   $("#win-close")?.addEventListener("click", () => window.pywebview?.api?.close());
 
+  // Второе устройство: полный экран и ярлык. Окном там управляет браузер.
+  function wireRemoteButtons() {
+    // Ключ доступа живёт в cookie до закрытия браузера. Держим его в адресе:
+    // телефон сохраняет в ярлык именно адрес открытой страницы.
+    const key = decodeURIComponent((document.cookie.match(/(?:^|; )dzshare=([^;]*)/) || [])[1] || "")
+      || new URLSearchParams(location.search).get("k") || "";
+    const link = `${location.origin}/?k=${encodeURIComponent(key)}`;
+    if (key) {
+      const u = new URL(location.href);
+      u.searchParams.set("k", key);
+      history.replaceState(null, "", u);
+      const ico = document.createElement("link");
+      ico.rel = "apple-touch-icon";
+      ico.href = `app/icon.png?k=${encodeURIComponent(key)}`;  // iPhone берёт значок без cookie
+      document.head.append(ico);
+    }
+
+    const full = $("#win-full");
+    full.hidden = !document.fullscreenEnabled;  // на iPhone браузер этого не умеет
+    full.addEventListener("click", () => { full.blur(); fullscreen(); });
+    document.addEventListener("fullscreenchange", () => {
+      const on = !!document.fullscreenElement;
+      full.classList.toggle("on", on);
+      full.title = on ? "Выйти из полного экрана (F или Esc)" : "Во весь экран (F)";
+    });
+
+    const btn = $("#win-link"), box = $("#link-help"), drag = $("#link-drag");
+    btn.hidden = !key || navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const android = /Android/.test(navigator.userAgent);
+    if (ios || android) btn.title = "Ярлык на главный экран";
+    $("#link-text").textContent = ios
+      ? "Нажмите в браузере «Поделиться», затем «На экран „Домой“». С ярлыка карта откроется без адресной строки."
+      : android
+        ? "Откройте меню браузера (⋮) и выберите «Добавить на главный экран»."
+        : "Перетащите мышкой этот значок на рабочий стол. Если браузер открыт на весь экран, сначала уменьшите его окно.";
+    drag.hidden = ios || android;
+    drag.href = link;
+    drag.addEventListener("click", (e) => e.preventDefault());
+    btn.addEventListener("click", () => { btn.blur(); box.hidden = !box.hidden; });
+    $("#link-close").addEventListener("click", () => { box.hidden = true; });
+  }
+
   // ---------- запуск ----------
   if (!maps.length) {
     document.body.innerHTML = '<p style="padding:30px;color:#eee;font:15px Segoe UI">Данных карт нет. Соберите их: <code>py -3 tools\\build_map.py</code></p>';
@@ -2289,6 +2385,7 @@
   toggleSide(REMOTE ? innerWidth >= 900 : UI.side !== false);
   if (REMOTE) {
     document.body.classList.add("remote-map");
+    wireRemoteButtons();
     // Вид карты задаёт компьютер. Слежение за GPS иначе возвращает масштаб назад.
     gps.follow = false;
     gps.on = true;

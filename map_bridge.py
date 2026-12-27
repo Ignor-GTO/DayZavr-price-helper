@@ -106,8 +106,12 @@ class _AssetStore:
 
 _ASSETS = _AssetStore()
 _SERVER: ThreadingHTTPServer | None = None
-_CMDS: list[str] = []
+_CMDS: list[str] = []                # клавиши для карты на этом компьютере
+_REMOTE_CMDS: list[tuple] = []       # (номер, время, команда) для устройств с трансляцией
+_CMD_SEQ = 0
+_LOCAL_SEEN = _REMOTE_SEEN = 0.0     # когда карта последний раз спрашивала команды
 _CMDS_LOCK = threading.Lock()
+_MAP_TITLES = ("DayzHelper — карта", "DayZavr — карта")
 _UPDATE = {"text": "", "pct": None, "ready": False}
 _UPDATE_LOCK = threading.Lock()
 _SHARE = {"on": False, "token": ""}
@@ -145,9 +149,80 @@ def read_update() -> dict:
         return dict(_UPDATE)
 
 
+def _map_window() -> str:
+    """Окно карты на этом компьютере: "open", "min" (свёрнуто) или "" (закрыто)."""
+    try:
+        import ctypes
+        user32 = ctypes.WinDLL("user32")
+        user32.FindWindowW.restype = ctypes.c_void_p
+        user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+        user32.IsIconic.argtypes = user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+        for title in _MAP_TITLES:
+            hwnd = user32.FindWindowW(None, title)
+            if hwnd and user32.IsWindowVisible(hwnd):
+                return "min" if user32.IsIconic(hwnd) else "open"
+    except Exception:
+        pass
+    return ""
+
+
+def _remote_leads(window: str) -> bool:
+    """Карты на экране компьютера нет: клавиши достаются устройству с трансляцией."""
+    if window:
+        return window == "min"
+    return time.time() - _LOCAL_SEEN > 1.5      # карту могли открыть и в обычном браузере
+
+
+def _push_remote(cmd: str) -> None:
+    global _CMD_SEQ
+    with _CMDS_LOCK:
+        _CMD_SEQ += 1
+        _REMOTE_CMDS.append((_CMD_SEQ, time.time(), cmd))
+        del _REMOTE_CMDS[:-32]
+
+
 def push_cmd(cmd: str) -> None:
+    window = _map_window()
+    if _remote_leads(window) and time.time() - _REMOTE_SEEN < 2.5:
+        if cmd != "map_gps":
+            _push_remote(cmd)
+            return
+        if not window:
+            # Мини-карту читает компьютер, поэтому GPS переключаем здесь, устройству — только сообщение
+            threading.Thread(target=lambda: _push_remote("gps_on" if toggle_gps() else "gps_off"),
+                             daemon=True).start()
+            return
+    elif not window and _remote_leads(window):
+        return      # карты нет нигде: не копим, иначе всё выполнится разом при открытии
     with _CMDS_LOCK:
         _CMDS.append(cmd)
+
+
+def _remote_cmds(query: dict) -> dict:
+    """Команды для устройства с трансляцией. Каждое помнит свой номер, поэтому их может быть несколько."""
+    global _REMOTE_SEEN
+    try:
+        after = int((query.get("after") or ["-1"])[0])
+    except ValueError:
+        after = -1
+    lead = _remote_leads(_map_window())
+    now = time.time()
+    with _CMDS_LOCK:
+        _REMOTE_SEEN = now
+        cmds = [c for n, ts, c in _REMOTE_CMDS if n > after >= 0 and now - ts < 3]
+        seq = _CMD_SEQ
+    return {"cmds": cmds, "seq": seq, "lead": lead, "follow": share_view().get("follow", True),
+            "shared": _SHARED["v"]}
+
+
+# Ник, обмен с друзьями, маршрут и метки с карты компьютера: второе устройство показывает их же.
+_SHARED = {"v": 0}
+
+
+def set_shared(data: dict) -> None:
+    global _SHARED
+    keep = {k: data.get(k) for k in ("name", "url", "on", "marks", "routes")}
+    _SHARED = {**keep, "v": time.time_ns() // 1_000_000}
 
 
 _SHARE_VIEW = {}
@@ -223,6 +298,7 @@ def set_share_view(query: dict) -> dict:
             "x": float(one("x")),
             "z": float(one("z")),
             "base": one("base")[:12],
+            "follow": one("follow") != "0",
         }
     except ValueError:
         return share_view()
@@ -407,6 +483,25 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        # Только карта на этом компьютере. JSON-заголовок чужой сайт в браузере подставить не может.
+        path = urllib.parse.urlsplit(self.path).path
+        size = int(self.headers.get("Content-Length") or 0)
+        is_json = (self.headers.get("Content-Type") or "").startswith("application/json")
+        if path != "/api/shared" or not _is_local(self.client_address[0]) or not is_json or not 0 < size < 4_000_000:
+            self.close_connection = True      # тело не читали, соединение дальше не годится
+            self._send(403, b'{"ok":false}', "application/json; charset=utf-8")
+            return
+        try:
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                raise ValueError("не объект")
+        except ValueError:
+            self._send(400, b'{"ok":false}', "application/json; charset=utf-8")
+            return
+        set_shared(data)
+        self._send(200, b'{"ok":true}', "application/json; charset=utf-8")
+
     def do_GET(self):
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
         local = _is_local(self.client_address[0])
@@ -417,9 +512,11 @@ class _Handler(BaseHTTPRequestHandler):
                 msg = "Трансляция карты выключена или ссылка неверная. Включите её в настройках карты на компьютере."
                 self._send(403, msg.encode("utf-8"), "text/plain; charset=utf-8")
                 return
-            # Телефон только смотрит карту: команды клавиш и запуск GPS остаются на компьютере.
+            # Запускать GPS и менять трансляцию может только компьютер. Клавиши устройство
+            # получает, когда карта на компьютере закрыта или свёрнута.
             if path == "/api/cmds":
-                self._send(200, b'{"cmds":[]}', "application/json; charset=utf-8", cookie)
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                self._send(200, json.dumps(_remote_cmds(query)).encode("utf-8"), "application/json; charset=utf-8", cookie)
                 return
             if path in ("/api/gps/start", "/api/gps/stop", "/api/share", "/api/share/start", "/api/share/stop"):
                 self._send(403, b'{"ok":false}', "application/json; charset=utf-8", cookie)
@@ -442,6 +539,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(set_share(False), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             return
         self._share_cookie = cookie
+        if path == "/api/shared":
+            self._send(200, json.dumps(_SHARED, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            return
         if path == "/pos":
             with lt.STATE_LOCK:
                 d = dict(lt.STATE)
@@ -477,7 +577,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/cmds":
+            global _LOCAL_SEEN
             with _CMDS_LOCK:
+                _LOCAL_SEEN = time.time()
                 cmds = list(_CMDS)
                 _CMDS.clear()
             self._send(200, json.dumps({"cmds": cmds}).encode("utf-8"), "application/json; charset=utf-8")
@@ -618,6 +720,8 @@ def open_map() -> None:
     start_server()
     if _MAP_PROC is not None and _MAP_PROC.poll() is None:
         return
+    with _CMDS_LOCK:
+        _CMDS.clear()       # нажатия, которые прошлое окно не успело забрать
     import subprocess
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "--map-window"]
@@ -643,7 +747,7 @@ def focus_map() -> None:
     def _each(hwnd, _lparam):
         buf = ctypes.create_unicode_buffer(64)
         user32.GetWindowTextW(hwnd, buf, 64)
-        if buf.value in ("DayzHelper — карта", "DayZavr — карта") and user32.IsWindowVisible(hwnd):
+        if buf.value in _MAP_TITLES and user32.IsWindowVisible(hwnd):
             found.append(hwnd)
             return False
         return True

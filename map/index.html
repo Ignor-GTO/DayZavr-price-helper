@@ -4,8 +4,12 @@
 <meta charset="utf-8">
 <title>DayzHelper — карта</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DayzHelper">
+<link rel="icon" href="app/icon.png">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app/style.css?v=32">
+<link rel="stylesheet" href="app/style.css?v=34">
 <link rel="stylesheet" href="app/peers_bar.css?v=1">
 </head>
 <body>
@@ -17,10 +21,19 @@
   <div class="tb-drag pywebview-drag-region"></div>
   <div id="tb-clock"></div>
   <div class="tb-win">
+    <button id="win-link" title="Ярлык на рабочий стол" hidden><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 1v6M3.5 4.8 6 7.3l2.5-2.5M1 8.5V11h10V8.5"/></svg><span>Ярлык</span></button>
+    <button id="win-full" title="Во весь экран (F)" hidden><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1 4V1h3M8 1h3v3M11 8v3H8M4 11H1V8"/></svg></button>
     <button id="win-min" title="Свернуть">—</button>
     <button id="win-max" title="Развернуть">□</button>
     <button id="win-close" class="cls" title="Закрыть">✕</button>
   </div>
+</div>
+<div id="link-help" hidden>
+  <b>Ярлык карты</b>
+  <p id="link-text"></p>
+  <a id="link-drag" draggable="true" hidden>DayzHelper</a>
+  <p class="lh-note">Ярлык работает, пока на компьютере с игрой запущен DayzHelper и включена трансляция.</p>
+  <button id="link-close" type="button">Понятно</button>
 </div>
 <div id="settings-view" hidden>
   <div class="sv-card">
@@ -33,6 +46,8 @@
   <div class="sv-card">
     <h2>👥 Друзья на карте (обмен координатами)</h2>
     <p class="sv-hint">После ника обмен включается сам. Друзья видят тебя и твои метки на 2D- и 3D-карте, пока открыто приложение и включён <b>📡 Live GPS</b>.</p>
+
+    <p id="peer-host" class="sv-hint" hidden>Это трансляция: ник и обмен берутся с компьютера и меняются там.</p>
 
     <label class="sv-lbl" for="peer-name">Твой ник на карте</label>
     <input id="peer-name" placeholder="Например: Stalker" maxlength="20" autocomplete="off">
@@ -64,7 +79,7 @@
           <button id="share-copy" type="button">Скопировать ссылку</button>
         </div>
         <p class="sv-sub" id="share-more"></p>
-        <p class="sv-sub">Отсканируйте QR-код камерой или откройте ссылку в браузере. На втором экране будет карта и ваша позиция, если на компьютере включён Live GPS.</p>
+        <p class="sv-sub">Отсканируйте QR-код камерой или откройте ссылку в браузере. На втором экране будет карта и ваша позиция, если на компьютере включён Live GPS. Если закрыть или свернуть карту на компьютере, горячие клавиши будут управлять картой на втором экране. Ник, друзья, маршрут и метки приходят с компьютера, задавать их на втором устройстве не нужно.</p>
       </div>
     </div>
   </div>
@@ -319,7 +334,7 @@
 <script src="data/detected.js"></script>
 <script src="data/loot_catalog.js"></script>
 <script src="data/roads_chernarus.js"></script>
-<script src="app/router.js?v=7"></script>
+<script src="app/router.js?v=8"></script>
 <script>
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
@@ -328,9 +343,10 @@
 <script src="app/update_live.js?v=2" defer></script>
 <script src="app/version.js?v=3" defer></script>
 <script src="app/icons.js?v=2" defer></script>
-<script src="app/marks_sync.js?v=3" defer></script>
-<script src="app/peers.js?v=3" defer></script>
+<script src="app/share_sync.js?v=1" defer></script>
+<script src="app/marks_sync.js?v=4" defer></script>
+<script src="app/peers.js?v=4" defer></script>
 <script src="app/peers_bar.js?v=1" defer></script>
-<script src="app/map.js?v=43" defer></script>
+<script src="app/map.js?v=46" defer></script>
 </body>
 </html>

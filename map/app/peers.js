@@ -8,9 +8,11 @@
   let status = "";
   let marksReady = null;
 
-  const nick = () => (localStorage.getItem("dzmap.name") || "").trim().slice(0, 20);
-  const url = () => (localStorage.getItem("dzmap.sheet_url") || "").trim() || DEFAULT_URL;
-  const enabled = () => localStorage.getItem("dzmap.peer_on") === "1";
+  // На устройстве с трансляцией — ник и обмен хозяина карты
+  const host = () => (window.DZShare ? DZShare.peer() : null);
+  const nick = () => host()?.name || (localStorage.getItem("dzmap.name") || "").trim().slice(0, 20);
+  const url = () => (host() ? host().url : localStorage.getItem("dzmap.sheet_url") || "").trim() || DEFAULT_URL;
+  const enabled = () => host() ? host().on : localStorage.getItem("dzmap.peer_on") === "1";
 
   function setStatus(text) {
     status = text;
@@ -51,7 +53,7 @@
     try {
       const qs = new URLSearchParams();
       const pos = readPos();
-      if (pos) {
+      if (pos && !(window.DZShare && DZShare.quiet())) {
         qs.set("n", me);
         qs.set("x", String(Math.round(pos.x)));
         qs.set("z", String(Math.round(pos.z)));
@@ -108,6 +110,7 @@
   }
 
   function ensureOn() {
+    if (host()) return host().on;
     if (localStorage.getItem("dzmap.peer_on") === "0") return false;
     if (!nick()) return false;
     localStorage.setItem("dzmap.peer_on", "1");
