@@ -1104,6 +1104,8 @@
   const routeLayer = L.layerGroup();
   let routeState = { pts: [], mode: "car" };
   let routeRes = null;
+  let routeAlts = [];
+  let routePlanKey = "";
   let routeAlong = 0;
   let routePieces = [];
 
@@ -1132,6 +1134,8 @@
     routePieces = [];
     routeLayer.clearLayers();
     $("#route-card").hidden = true;
+    const alts = $("#rt-alts");
+    if (alts) { alts.hidden = true; alts.innerHTML = ""; }
     renderRouteHud(null);
     updateTurnHint();
   }
@@ -1199,6 +1203,8 @@
   function clearRoute() {
     routeState.pts = [];
     routeState.off = false;
+    routeState.pick = 0;
+    routePlanKey = "";
     wipeRoute();
     if (window.DZ_ROUTER) DZ_ROUTER.saveRoute(D.key, null);
   }
@@ -1296,7 +1302,50 @@
         rebuildRoute();
       });
     });
+    drawAltRoute();
     drawRouteLines(res);
+  }
+  // Невыбранный вариант — тонкая сиреневая линия. Нажатие выбирает его
+  function drawAltRoute() {
+    if (!routeAlts || routeAlts.length < 2) return;
+    const pick = routeState.pick === 1 ? 1 : 0;
+    const other = routeAlts[pick === 1 ? 0 : 1];
+    if (!other || !other.pts || other.pts.length < 2) return;
+    const line = L.polyline(other.pts.map((p) => [p.z, p.x]), {
+      color: "#c4b5fd", weight: 3, opacity: 0.88, interactive: true,
+    }).addTo(routeLayer);
+    line.on("click", (e) => {
+      L.DomEvent.stop(e);
+      routeState.pick = pick === 1 ? 0 : 1;
+      rebuildRoute();
+    });
+  }
+  function routeTime(res) {
+    return routeState.mode === "foot" ? (res.eta?.walk || 0) : (res.eta?.car || 0);
+  }
+  function routeDiff(res, base) {
+    const R = window.DZ_ROUTER;
+    const dd = res.dist - base.dist, dt = routeTime(res) - routeTime(base);
+    const distTxt = dd >= 1000
+      ? `+${(dd / 1000).toFixed(1).replace(".", ",")} км`
+      : `+${Math.max(0, Math.round(dd))} м`;
+    if (Math.abs(dt) < 30) return distTxt;
+    return `${distTxt} · ${dt > 0 ? "+" : "−"}${R.fmtTime(Math.abs(dt))}`;
+  }
+  function renderRouteAlts() {
+    const box = $("#rt-alts");
+    const R = window.DZ_ROUTER;
+    if (!box || !R) return;
+    if (!routeAlts || routeAlts.length < 2) { box.hidden = true; box.innerHTML = ""; return; }
+    const pick = routeState.pick === 1 ? 1 : 0;
+    const base = routeAlts[0];
+    box.hidden = false;
+    box.innerHTML = routeAlts.map((r, i) => {
+      const diff = i === 0 ? "" : ` <span class="rt-diff">${routeDiff(r, base)}</span>`;
+      return `<button type="button" class="rt-alt${i === pick ? " on" : ""}" data-pick="${i}">`
+        + `<b>${i + 1} · ${R.fmtDist(r.dist)}</b>`
+        + `<small>${R.fmtTime(routeTime(r))}${diff}</small></button>`;
+    }).join("");
   }
   // Линия нарезана на куски по 24 точки. Пока едешь, меняется только кусок под колёсами:
   // раньше весь маршрут создавался и рисовался заново каждые 6 метров.
@@ -1361,6 +1410,10 @@
     routeAlong = 0;
     const R = window.DZ_ROUTER;
     if (!R || !routeState.pts.length) { wipeRoute(); return; }
+    const plan = JSON.stringify([routeState.fromMe ? routeState.pts.slice(1) : routeState.pts, routeState.mode, !!routeState.fromMe]);
+    if (routePlanKey && plan !== routePlanKey) routeState.pick = 0;
+    routePlanKey = plan;
+    if (routeState.pick !== 1) routeState.pick = 0;
     R.saveRoute(D.key, routeState);
     if (routeState.off) { wipeRoute(); return; }
 
@@ -1373,7 +1426,9 @@
 
     if (routeState.pts.length < 2) {
       routeRes = null;
+      routeAlts = [];
       drawRouteGeometry(null);
+      renderRouteAlts();
       $("#rt-summary").innerHTML = "Точка <b>А</b> выбрана.<small>ПКМ по карте → «Маршрут сюда»</small>";
       $("#rt-steps").innerHTML = "";
       $("#rt-steps").hidden = true;
@@ -1381,10 +1436,15 @@
       updateTurnHint();
       return;
     }
-    const res = R.findRoute(D.key, routeState.pts, routeState.mode, D.places);
+    routeAlts = R.findRouteOptions(D.key, routeState.pts, routeState.mode, D.places);
+    if (routeState.pick >= routeAlts.length) routeState.pick = 0;
+    R.saveRoute(D.key, routeState);
+    const res = routeAlts[routeState.pick] || null;
     routeRes = res;
     if (!res) {
+      routeAlts = [];
       drawRouteGeometry(null);
+      renderRouteAlts();
       $("#rt-summary").innerHTML = "Для этой карты дорожный граф не собран.";
       $("#rt-steps").innerHTML = "";
       renderRouteHud(null);
@@ -1392,6 +1452,7 @@
       return;
     }
     drawRouteGeometry(res);
+    renderRouteAlts();
     renderRouteHud(res);
     updateTurnHint();
     $("#rt-summary").hidden = true;
@@ -1413,6 +1474,14 @@
     else routeFromMe();
   });
   $("#rt-clear").addEventListener("click", clearRoute);
+  $("#rt-alts")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pick]");
+    if (!b) return;
+    const pick = +b.dataset.pick;
+    if (pick === (routeState.pick || 0)) return;
+    routeState.pick = pick;
+    rebuildRoute();
+  });
   $("#rt-steps-toggle").addEventListener("click", () => {
     const st = $("#rt-steps");
     st.hidden = !st.hidden;
@@ -1520,6 +1589,41 @@
     if (!REMOTE) return;                      // компьютер отдаёт их вместе с видом, см. publishView
     buttonsHold = performance.now() + 2500;   // пока компьютер не ответил, его старое состояние не слушаем
     ping(`/api/buttons?follow=${gps.follow ? 1 : 0}&rot=${gps.rot ? 1 : 0}&who=${encodeURIComponent(who())}`);
+  }
+  // Фильтры слоёв и лута берём с основной карты. Своё нажатие на устройстве держится,
+  // пока хозяин сам не поменяет фильтры.
+  let hostFilterSig = "";
+  function applyHostFilters() {
+    if (!REMOTE || !window.DZShare || !DZShare.filters) return;
+    const f = DZShare.filters();
+    if (!f || !Object.keys(f).length) return;
+    const sig = JSON.stringify(f);
+    if (sig === hostFilterSig) return;
+    hostFilterSig = sig;
+    const wasEvents = UI.events.slice();
+    const wasZones = UI.zones.slice();
+    const wasHi = UI.lootHi || "";
+    if ("places" in f) UI.places = !!f.places;
+    if ("grid" in f) UI.grid = !!f.grid;
+    if ("tiers" in f) UI.tiers = !!f.tiers;
+    if (typeof f.tiersOpacity === "number") UI.tiersOpacity = f.tiersOpacity;
+    if (Array.isArray(f.events)) UI.events = f.events.map(String);
+    if (Array.isArray(f.zones)) UI.zones = f.zones.map(String);
+    if (Array.isArray(f.usages)) UI.usages = f.usages.map(String);
+    if (Array.isArray(f.cats)) UI.cats = f.cats.map(String);
+    if (Array.isArray(f.folded)) UI.folded = f.folded.map(String);
+    if (typeof f.lootHi === "string") UI.lootHi = f.lootHi;
+    saveUI();
+    if (!map || !D) return;
+    for (const n of wasEvents) if (!UI.events.includes(n)) toggleGroup("ev:" + n, false);
+    for (const k of wasZones) if (!UI.zones.includes(k)) toggleGroup("zone:" + k, false);
+    buildSideLists();
+    applyToggles();
+    refreshLoot();
+    if ((UI.lootHi || "") !== wasHi) {
+      if (UI.lootHi) restoreLootHi();
+      else clearLootHi(false);
+    }
   }
   function applyButtons(d) {
     if (typeof d.who === "string" && window.DZPeerBar) DZPeerBar.setWho(d.who);
@@ -2310,6 +2414,7 @@
       window.DZPeers?.start();
       if (D) window.DZMarks?.start(D.key);
     }
+    applyHostFilters();
     if (!map || !D) return;
     drawMarks();
     if (window.DZ_ROUTER && DZShare.takeRoute(D.key)) {
@@ -2503,6 +2608,7 @@
   const start = det && det.ok ? det.key
     : h && window.DZ_DATA[h.key] ? h.key : (window.DZ_DATA[UI.map] ? UI.map : maps[0].key);
   openMap(start, h && h.key === start ? h.view : null);
+  applyHostFilters();
   if (det) setTimeout(() => toast(det.text, 6000), 300);
   if (who()) { updateGpsUi(); friendSnap = gps.follow; watchFriend(); }   // пришли из 3D, где смотрели на друга
 })();

@@ -1530,6 +1530,7 @@ function renderMarksList3D() {
   }
 }
 
+let fillFilters3 = null;
 function initFilters() {
   $('hideHud').onclick = () => $('hud').classList.add('collapsed');
   $('showHud').onclick = () => $('hud').classList.remove('collapsed');
@@ -1562,6 +1563,9 @@ function initFilters() {
     }
   };
 
+  fillFilters3 = () => {
+  layersBox.innerHTML = '';
+  lootBox.innerHTML = '';
   let curBox = layersBox;
   const foldedHas = (key) => F.folded.includes(key);
   const rememberFold3 = (key, folded) => {
@@ -1764,6 +1768,8 @@ function initFilters() {
     }
   }
   renderMarksList3D();
+  };
+  fillFilters3();
 }
 
 function loadMapData() {
@@ -2025,6 +2031,8 @@ function hideMenu() { $('ctx').classList.remove('on'); }
 // ---------- навигатор по дорогам в 3D ----------
 let route3D = { pts: [], mode: 'car' };
 let route3DGroup = null, route3DRes = null;
+let route3DAlts = [];
+let route3DPlanKey = '';
 
 function disposeRoute3DObject(obj) {
   if (obj.geometry) obj.geometry.dispose();
@@ -2045,6 +2053,8 @@ function disposeRoute3DGroup(group) {
 function clearRoute3D() {
   route3D.pts = [];
   route3D.off = false;
+  route3D.pick = 0;
+  route3DPlanKey = '';
   wipeRoute3D();
   if (window.DZ_ROUTER) DZ_ROUTER.saveRoute(KEY, null);
 }
@@ -2069,8 +2079,11 @@ function routeFromMe3D(x, z) {
 // Стереть маршрут с экрана: линия, маяки, карточка, подсказка в игре
 function wipeRoute3D() {
   route3DRes = null;
+  route3DAlts = [];
   if (route3DGroup) { disposeRoute3DGroup(route3DGroup); route3DGroup = null; }
   $('route-card').hidden = true;
+  const alts = $('rt-alts');
+  if (alts) { alts.hidden = true; alts.innerHTML = ''; }
   updateTurnHint3D();
 }
 // Num 5: убрать маршрут. Точки запоминаются, повторное нажатие строит его заново оттуда, где стоишь.
@@ -2158,10 +2171,59 @@ $('rt-points').onclick = (e) => {
   else return;
   rebuildRoute3D();
 };
+function routeTime3D(res) {
+  return route3D.mode === 'foot' ? (res.eta?.walk || 0) : (res.eta?.car || 0);
+}
+function routeDiff3D(res, base) {
+  const R = window.DZ_ROUTER;
+  const dd = res.dist - base.dist, dt = routeTime3D(res) - routeTime3D(base);
+  const distTxt = dd >= 1000
+    ? `+${(dd / 1000).toFixed(1).replace('.', ',')} км`
+    : `+${Math.max(0, Math.round(dd))} м`;
+  if (Math.abs(dt) < 30) return distTxt;
+  return `${distTxt} · ${dt > 0 ? '+' : '−'}${R.fmtTime(Math.abs(dt))}`;
+}
+function renderRouteAlts3D() {
+  const box = $('rt-alts');
+  const R = window.DZ_ROUTER;
+  if (!box || !R) return;
+  if (!route3DAlts || route3DAlts.length < 2) { box.hidden = true; box.innerHTML = ''; return; }
+  const pick = route3D.pick === 1 ? 1 : 0;
+  const base = route3DAlts[0];
+  box.hidden = false;
+  box.innerHTML = route3DAlts.map((r, i) => {
+    const diff = i === 0 ? '' : ` <span class="rt-diff">${routeDiff3D(r, base)}</span>`;
+    return `<button type="button" class="rt-alt${i === pick ? ' on' : ''}" data-pick="${i}">`
+      + `<b>${i + 1} · ${R.fmtDist(r.dist)}</b>`
+      + `<small>${R.fmtTime(routeTime3D(r))}${diff}</small></button>`;
+  }).join('');
+}
+function addAltRoute3D() {
+  if (!route3DAlts || route3DAlts.length < 2 || !route3DGroup) return;
+  const pick = route3D.pick === 1 ? 1 : 0;
+  const other = route3DAlts[pick === 1 ? 0 : 1];
+  if (!other || !other.pts || other.pts.length < 2) return;
+  const verts = [];
+  for (let i = 1; i < other.pts.length; i++) {
+    const a = other.pts[i - 1], b = other.pts[i];
+    const d = Math.hypot(b.x - a.x, b.z - a.z), steps = Math.max(1, Math.ceil(d / 18));
+    for (let s = i === 1 ? 0 : 1; s <= steps; s++) {
+      const t = s / steps, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+      verts.push(x, groundY(x, z) + 0.45, -z);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  route3DGroup.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xc4b5fd, transparent: true, opacity: 0.85 })));
+}
 function rebuildRoute3D() {
   if (route3DGroup) { disposeRoute3DGroup(route3DGroup); route3DGroup = null; }
   const R = window.DZ_ROUTER;
   if (!R || !route3D.pts.length || !W || !STEP) { wipeRoute3D(); return; }
+  const plan = JSON.stringify([route3D.fromMe ? route3D.pts.slice(1) : route3D.pts, route3D.mode, !!route3D.fromMe]);
+  if (route3DPlanKey && plan !== route3DPlanKey) route3D.pick = 0;
+  route3DPlanKey = plan;
+  if (route3D.pick !== 1) route3D.pick = 0;
   R.saveRoute(KEY, route3D);
   if (route3D.off) { wipeRoute3D(); return; }
   route3DGroup = new THREE.Group();
@@ -2186,15 +2248,22 @@ function rebuildRoute3D() {
   renderRoutePoints3D();
 
   if (route3D.pts.length < 2) {
+    route3DAlts = [];
+    renderRouteAlts3D();
     $('rt-summary').innerHTML = 'Точка <b>А</b> выбрана.<small>ПКМ по земле → «Маршрут сюда»</small>';
     $('rt-next').hidden = true;
     scene.add(route3DGroup);
     updateTurnHint3D();
     return;
   }
-  const res = R.findRoute(KEY, route3D.pts, route3D.mode, MAP_DATA && MAP_DATA.places);
+  route3DAlts = R.findRouteOptions(KEY, route3D.pts, route3D.mode, MAP_DATA && MAP_DATA.places);
+  if (route3D.pick >= route3DAlts.length) route3D.pick = 0;
+  R.saveRoute(KEY, route3D);
+  const res = route3DAlts[route3D.pick] || null;
   route3DRes = res;
   if (!res) {
+    route3DAlts = [];
+    renderRouteAlts3D();
     $('rt-summary').innerHTML = 'Для этой карты дорожный граф не собран.';
     $('rt-next').hidden = true;
     scene.add(route3DGroup);
@@ -2225,7 +2294,9 @@ function rebuildRoute3D() {
   line.userData.at = at;
   route3DGroup.add(line);
   route3DGroup.userData.line = line;
+  addAltRoute3D();
   scene.add(route3DGroup);
+  renderRouteAlts3D();
   $('rt-summary').hidden = true;
   $('rt-summary').innerHTML = '';
   const firstMv = res.maneuvers[0];
@@ -2254,6 +2325,14 @@ function updateRouteProgress3D() {
   const from = Math.max(0, lo - 1);
   line.geometry.setDrawRange(from, at.length - from);
 }
+$('rt-alts')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pick]');
+  if (!b) return;
+  const pick = +b.dataset.pick;
+  if (pick === (route3D.pick || 0)) return;
+  route3D.pick = pick;
+  rebuildRoute3D();
+});
 $('rt-car').onclick = () => { route3D.mode = 'car'; rebuildRoute3D(); };
 $('rt-foot').onclick = () => { route3D.mode = 'foot'; rebuildRoute3D(); };
 $('rt-swap').onclick = () => { if (route3D.pts.length >= 2) { route3D.fromMe = false; route3D.pts.reverse(); rebuildRoute3D(); } };
@@ -2560,7 +2639,7 @@ async function main() {
   showSpeed();
   buildGrid3D();
   loadMapData().then(() => {
-    if (MAP_DATA) { initFilters(); rebuildMarkers(); restoreLootHi3(); }
+    if (MAP_DATA) { initFilters(); rebuildMarkers(); restoreLootHi3(); adoptHostFilters3(); }
     window.DZ_PEER_POS = () => {
       if (!gps3D.on || !gps3D.pos || (REMOTE_3D && !gps3D.live)) return null;
       const heading = gps3D.course && typeof gps3D.course.arrow === 'number' ? gps3D.course.arrow : null;
@@ -2585,6 +2664,7 @@ async function main() {
     window.DZShare?.onChange((peerChanged) => {
       if (peerChanged) { window.DZPeers?.start(); window.DZMarks?.start(KEY); }
       rebuildMarkers();
+      adoptHostFilters3();
       if (window.DZ_ROUTER && DZShare.takeRoute(KEY)) {
         route3D = DZ_ROUTER.loadSaved(KEY) || { pts: [], mode: 'car' };
         gps3D.reach = {};
@@ -2675,6 +2755,36 @@ function animate() {
 // ---------- Live GPS в 3D (из tools/live_tracker.py) ----------
 const GPS_URL_3D = '/pos';
 const REMOTE_3D = !['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
+let hostFilterSig3 = '';
+function adoptHostFilters3() {
+  if (!REMOTE_3D || !window.DZShare || !DZShare.filters) return;
+  const f = DZShare.filters();
+  if (!f || !Object.keys(f).length) return;
+  const sig = JSON.stringify(f);
+  if (sig === hostFilterSig3) return;
+  hostFilterSig3 = sig;
+  const wasHi = F.lootHi || '';
+  if ('places' in f) F.places = !!f.places;
+  if ('grid' in f) F.grid = !!f.grid;
+  if ('tiers' in f) F.tiers = !!f.tiers;
+  if (typeof f.tiersOpacity === 'number') F.tiersOpacity = f.tiersOpacity;
+  if ('marks' in f) F.marks = !!f.marks;
+  if (Array.isArray(f.events)) F.events = new Set(f.events.map(String));
+  if (Array.isArray(f.zones)) F.zones = new Set(f.zones.map(String));
+  if (Array.isArray(f.usages)) F.usages = new Set(f.usages.map(String));
+  if (Array.isArray(f.cats)) F.cats = new Set(f.cats.map(String));
+  if (Array.isArray(f.folded)) F.folded = f.folded.map(String);
+  if (typeof f.lootHi === 'string') F.lootHi = f.lootHi;
+  saveUIState();
+  if (grid3D) grid3D.visible = F.grid;
+  syncTiers();
+  if (fillFilters3) fillFilters3();
+  rebuildMarkers();
+  if ((F.lootHi || '') !== wasHi) {
+    if (F.lootHi) restoreLootHi3();
+    else clearLootHi3(false);
+  }
+}
 const gps3D = { on: false, follow: true, timer: null, grp: null, pos: null, lastPos: null, errShown: false, routeAt: null, reach: {}, course: null, target: null, disp: null };
 
 function routeTrip3D() {

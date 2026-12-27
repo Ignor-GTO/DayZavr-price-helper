@@ -277,9 +277,11 @@ def main():
         edges_map[k2] = cls
     print(f"Т-перекрёстков сшито: {t_joined}", flush=True)
 
-    # 2) Дошивка оставшихся тупиков к ближайшему узлу в радиусе 12 м
+    # 2) Дошивка оставшихся тупиков к ближайшему узлу.
+    # Ровно 12 м мало: куски одной дороги часто расходятся на 12.0–12.5 м,
+    # и маршрут уходит в объезд вокруг квартала.
     adj = build_adj()
-    BRIDGE = 12.0
+    BRIDGE = 12.6
     bgrid = defaultdict(list)
     for i, (x, z, _) in enumerate(nodes):
         bgrid[(int(x // BRIDGE), int(z // BRIDGE))].append(i)

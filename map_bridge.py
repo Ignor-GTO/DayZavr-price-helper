@@ -214,16 +214,38 @@ def _remote_cmds(query: dict) -> dict:
     return {"cmds": cmds, "seq": seq, "lead": lead, "shared": _SHARED["v"]}
 
 
-# Ник, обмен с друзьями, маршрут и метки с карты компьютера: второе устройство показывает их же.
+# Ник, обмен с друзьями, маршрут, метки и фильтры с карты компьютера: второе устройство показывает их же.
 _SHARED = {"v": 0}
 
 
 _SHARED_TIMER: threading.Timer | None = None
 
 
+def _share_filters(raw) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key in ("places", "grid", "tiers", "marks"):
+        if key in raw:
+            out[key] = bool(raw[key])
+    if "tiersOpacity" in raw:
+        try:
+            out["tiersOpacity"] = max(20, min(100, int(raw["tiersOpacity"])))
+        except (TypeError, ValueError):
+            pass
+    for key in ("events", "zones", "usages", "cats", "folded"):
+        val = raw.get(key)
+        if isinstance(val, list):
+            out[key] = [str(x)[:48] for x in val[:240]]
+    if isinstance(raw.get("lootHi"), str):
+        out["lootHi"] = raw["lootHi"][:80]
+    return out
+
+
 def set_shared(data: dict) -> None:
     global _SHARED, _SHARED_TIMER
     keep = {k: data.get(k) for k in ("name", "url", "on", "marks", "routes")}
+    keep["filters"] = _share_filters(data.get("filters"))
     _SHARED = {**keep, "v": time.time_ns() // 1_000_000}
     # Маршрут «от меня» меняется каждую секунду: пишем на диск не чаще раза в 5 секунд
     if _SHARED_TIMER is None or not _SHARED_TIMER.is_alive():

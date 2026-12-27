@@ -153,11 +153,12 @@
   // Съезд с обочины до дороги (≈3 м/с) — учитываем как время, чтобы выбирать «правильный» кандидат
   const OFF_ROAD_SPEED = 3.0;
 
-  function edgeAstar(g, eAs, eBs, mode) {
+  function edgeAstar(g, eAs, eBs, mode, avoid) {
     const { n, V, adj } = g;
     const spd = mode === 'foot' ? SPD_FOOT : SPD_CAR;
     const maxS = mode === 'foot' ? 5.6 : 21.0;
     const sp = (c) => spd[c] || 5.0;
+    const avoidPenalty = 4;
     const tgt = eBs[0];
     const hx = tgt.px, hz = tgt.pz;
     const h = (u) => Math.hypot(n[u * 2] - hx, n[u * 2 + 1] - hz) / maxS;
@@ -208,7 +209,13 @@
         const v = nb[i];
         if (closed[v]) continue;
         const d = nb[i + 1], cls = nb[i + 2];
-        const ng = gu + d / sp(cls);
+        let cost = d / sp(cls);
+        // Штраф на рёбра лучшего маршрута: второй поиск уходит на другую дорогу
+        if (avoid) {
+          const ek = u < v ? u * V + v : v * V + u;
+          if (avoid.has(ek)) cost *= avoidPenalty;
+        }
+        const ng = gu + cost;
         if (ng < gScore[v]) {
           gScore[v] = ng;
           prev[v] = u;
@@ -314,7 +321,7 @@
       let ang = (bearing(pts[i], pts[b]) - bearing(pts[a], pts[i])) * 180 / Math.PI;
       while (ang > 180) ang -= 360;
       while (ang < -180) ang += 360;
-      if (Math.abs(ang) >= 42) {
+      if (Math.abs(ang) >= TURN_DEG) {
         const dir = ang > 0 ? (ang > 115 ? '↱' : '→') : (ang < -115 ? '↰' : '←');
         const word = ang > 0 ? (ang > 115 ? 'Резко направо' : 'Поверните направо') : (ang < -115 ? 'Резко налево' : 'Поверните налево');
         const cls = pts[b].cls;
@@ -332,11 +339,12 @@
     return out;
   }
 
-  function findRoute(key, waypoints, mode = 'car', places = null) {
+  function findRoute(key, waypoints, mode = 'car', places = null, avoid = null) {
     const g = buildGraph(key);
     if (!g || !waypoints || waypoints.length < 2) return null;
     const simpEps = mode === 'foot' ? SIMPLIFY_FOOT : SIMPLIFY_CAR;
     const pts = [];
+    const nodes = [];
     for (let s = 0; s < waypoints.length - 1; s++) {
       const A = waypoints[s], B = waypoints[s + 1];
       const direct = Math.hypot(B.x - A.x, B.z - A.z);
@@ -348,7 +356,7 @@
         const a0 = eAs[0], b0 = eBs[0];
         sameEdge = (a0.u === b0.u && a0.v === b0.v) || (a0.u === b0.v && a0.v === b0.u);
         if (sameEdge) path = [];
-        else path = edgeAstar(g, eAs, eBs, mode);
+        else path = edgeAstar(g, eAs, eBs, mode, avoid);
       }
       // В режиме «пешком», если дорога сильно длиннее прямой — идём напрямик
       if (mode === 'foot' && path && path.length) {
@@ -361,6 +369,12 @@
         if (rDist > direct * 1.45) path = null;
       }
 
+      // Узлы до обрезки хвостов: по ним штрафуем рёбра лучшего маршрута
+      if (path && path.length) {
+        for (const step of path) {
+          if (!nodes.length || nodes[nodes.length - 1] !== step.u) nodes.push(step.u);
+        }
+      }
       // Кусок маршрута от A до B (в своей системе точек, затем упрощаем)
       const leg = [{ x: A.x, z: A.z, cls: 0 }];
       if (!path) {
@@ -420,11 +434,68 @@
       else segs.push({ cls: b.cls, pts: [[a.x, a.z], [b.x, b.z]] });
     }
     return {
-      pts, segs, dist,
+      pts, segs, dist, nodes,
       eta: { car: tCar, run: dist / 5.5, walk: dist / 2.3 },
       maneuvers: buildManeuvers(pts, places),
       mode,
     };
+  }
+
+  function edgeKey(V, u, v) { return u < v ? u * V + v : v * V + u; }
+
+  function distToPoly(pts, x, z) {
+    let best = Infinity;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const len2 = dx * dx + dz * dz || 1;
+      let t = ((x - a.x) * dx + (z - a.z) * dz) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const off = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
+      if (off < best) best = off;
+    }
+    return best;
+  }
+
+  // Доля точек альтернативы, которые идут рядом с основным маршрутом
+  function routeOverlap(main, alt) {
+    const pts = alt.pts;
+    if (!pts || pts.length < 2 || !main.pts || main.pts.length < 2) return 1;
+    let close = 0, n = 0, acc = 0;
+    const consider = (p) => { n++; if (distToPoly(main.pts, p.x, p.z) < 30) close++; };
+    consider(pts[0]);
+    for (let i = 1; i < pts.length; i++) {
+      acc += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      if (acc >= 35) { consider(pts[i]); acc = 0; }
+    }
+    consider(pts[pts.length - 1]);
+    return n ? close / n : 1;
+  }
+
+  function usefulAlt(main, alt) {
+    if (!alt || !(alt.dist > 0) || !alt.pts || alt.pts.length < 2) return false;
+    if (alt.dist + 12 < main.dist) return false;
+    if (alt.dist > main.dist * 1.9 + 1200) return false;
+    const ov = routeOverlap(main, alt);
+    if (ov > 0.72) return false;
+    if ((1 - ov) * alt.dist < 180) return false;
+    return true;
+  }
+
+  // Лучший маршрут и, если дорога реально другая, альтернатива подлиннее
+  function findRouteOptions(key, waypoints, mode = 'car', places = null) {
+    const main = findRoute(key, waypoints, mode, places);
+    if (!main) return [];
+    const g = buildGraph(key);
+    if (!g || !main.nodes || main.nodes.length < 2) return [main];
+    const avoid = new Set();
+    for (let i = 1; i < main.nodes.length; i++) {
+      if (main.nodes[i] !== main.nodes[i - 1]) avoid.add(edgeKey(g.V, main.nodes[i - 1], main.nodes[i]));
+    }
+    if (!avoid.size) return [main];
+    const alt = findRoute(key, waypoints, mode, places, avoid);
+    if (!usefulAlt(main, alt)) return [main];
+    return [main, alt];
   }
 
   function fmtDist(m) { return m >= 1000 ? `${(m / 1000).toFixed(2)} км` : `${Math.round(m)} м`; }
@@ -446,7 +517,8 @@
     } catch {}
   }
 
-  const TURN_DEG = 42;
+  // 30°: излом около 32° на глаз уже поворот, а порог 42° его пропускал и подсказка называла следующий изгиб в другую сторону.
+  const TURN_DEG = 30;
 
   function angDelta(from, to) {
     return ((to - from + 540) % 360) - 180;
@@ -631,7 +703,7 @@
   }
 
   window.DZ_ROUTER = {
-    findRoute, fmtDist, fmtTime, loadSaved, saveRoute, CLS_COLOR,
+    findRoute, findRouteOptions, fmtDist, fmtTime, loadSaved, saveRoute, CLS_COLOR,
     locateOnRoute, reachedNext, nextTurn, wrongWay, createCourse, noteCourse, stepCourse, TURN_DEG, turnArrowSvg,
   };
 })();

@@ -1,5 +1,5 @@
-// Трансляция: второе устройство показывает карту хозяина — его ник, друзей, маршрут и метки.
-// Компьютер отдаёт это программе, устройство забирает оттуда. Свои настройки устройства не трогаем.
+// Трансляция: второе устройство показывает карту хозяина — его ник, друзей, маршрут, метки и фильтры.
+// Компьютер отдаёт это программе, устройство забирает оттуда. Свои вкладку и панель устройства не трогаем.
 (function () {
   const REMOTE = !["127.0.0.1", "localhost", "::1"].includes(location.hostname);
   const URL_ = "/api/shared";
@@ -14,7 +14,7 @@
         name: (localStorage.getItem("dzmap.name") || "").trim().slice(0, 20),
         url: (localStorage.getItem("dzmap.sheet_url") || "").trim(),
         on: localStorage.getItem("dzmap.peer_on") === "1",
-        marks: {}, routes: {},
+        marks: {}, routes: {}, filters: read("dzmap.ui") || {},
       };
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i) || "";
@@ -50,9 +50,26 @@
     if (x.status === 200) data = JSON.parse(x.responseText) || {};
   } catch {}
 
+  const FILTER_KEYS = ["places", "grid", "tiers", "tiersOpacity", "marks", "events", "zones", "usages", "cats", "folded", "lootHi"];
+  // Фильтры хозяина кладём в то же хранилище, откуда карта читает слои при открытии
+  const storeFilters = (f) => {
+    if (!f || typeof f !== "object") return;
+    const cur = read("dzmap.ui") || {};
+    let changed = false;
+    for (const k of FILTER_KEYS) {
+      if (!(k in f) || JSON.stringify(cur[k]) === JSON.stringify(f[k])) continue;
+      cur[k] = f[k];
+      changed = true;
+    }
+    if (changed) {
+      try { localStorage.setItem("dzmap.ui", JSON.stringify(cur)); } catch {}
+    }
+  };
+  storeFilters(data.filters);
+
   // Начало маршрута «от меня» едет вместе с игроком: из-за него маршрут заново не берём
   const routeSig = (r) => (r && r.pts && r.pts.length
-    ? JSON.stringify([r.fromMe ? r.pts.slice(1) : r.pts, r.mode, !!r.fromMe, !!r.off]) : "");
+    ? JSON.stringify([r.fromMe ? r.pts.slice(1) : r.pts, r.mode, !!r.fromMe, !!r.off, r.pick || 0]) : "");
 
   window.DZShare = {
     remote: true,
@@ -62,6 +79,7 @@
     quiet: () => !!data.name && !lead,
     marks: (key) => ((data.marks && data.marks[key]) || [])
       .filter((m) => m && isFinite(m.x) && isFinite(m.z)).map((m) => ({ ...m, owner: "с компьютера" })),
+    filters: () => (data.filters && typeof data.filters === "object" ? data.filters : null),
     // Записать маршрут хозяина, если он поменялся. Построенный здесь иначе не трогаем
     takeRoute(key) {
       const r = (data.routes && data.routes[key]) || null, sig = routeSig(r), seen = "dzmap.share_route." + key;
@@ -83,6 +101,7 @@
         if (!r.ok) { await r.arrayBuffer(); return; }
         const was = JSON.stringify(this.peer());
         data = (await r.json()) || {};
+        storeFilters(data.filters);
         const peerChanged = JSON.stringify(this.peer()) !== was;
         listeners.forEach((fn) => { try { fn(peerChanged); } catch (e) { console.error(e); } });
       } catch {} finally { busy = false; }

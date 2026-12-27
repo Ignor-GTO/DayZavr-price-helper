@@ -299,6 +299,13 @@
   .rt-summary[hidden], .rt-summary:empty { display: none; }
   .rt-summary b { font-size: 14px; color: #ffd23c; }
   .rt-summary small { display: block; color: var(--mute); margin-top: 2px; }
+  .rt-alts { display: flex; gap: 6px; padding: 8px 10px 2px; }
+  .rt-alts[hidden] { display: none; }
+  .rt-alt { flex: 1; min-width: 0; text-align: left; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--line); background: #1b1c20; color: var(--ink); cursor: pointer; font: inherit; }
+  .rt-alt.on { border-color: #c4b5fd; background: #2a2438; }
+  .rt-alt b { display: block; font-size: 12.5px; }
+  .rt-alt small { display: block; color: var(--mute); font-size: 11px; margin-top: 1px; }
+  .rt-alt .rt-diff { color: #c4b5fd; }
   .rt-points { display: flex; flex-direction: column; gap: 3px; padding: 0 10px 6px; }
   .rt-pt { display: flex; align-items: center; gap: 4px; font-size: 12px; }
   .rt-pt-n { width: 20px; height: 20px; border-radius: 50%; background: #3b82f6; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 11px; flex: none; }
@@ -436,6 +443,7 @@
     <button id="rt-clear" class="icon" title="Сбросить маршрут">✕</button>
   </div>
   <div id="rt-summary" class="rt-summary"></div>
+  <div id="rt-alts" class="rt-alts" hidden></div>
   <div id="rt-points" class="rt-points"></div>
   <div id="rt-next" class="rt-next" hidden></div>
 </div>
@@ -471,16 +479,16 @@
   </form>
 </div>
 <script src="data/loot_catalog.js"></script>
-<script src="data/roads_chernarus.js?v=3"></script>
-<script src="app/router.js?v=9"></script>
+<script src="data/roads_chernarus.js?v=4"></script>
+<script src="app/router.js?v=11"></script>
 <script src="app/update_live.js?v=2"></script>
 <script src="app/version.js?v=3"></script>
 <script src="app/icons.js?v=2"></script>
-<script src="app/share_sync.js?v=1"></script>
+<script src="app/share_sync.js?v=3"></script>
 <script src="app/marks_sync.js?v=4"></script>
 <script src="app/peers.js?v=4"></script>
 <script src="app/peers_bar.js?v=2"></script>
 <script src="app/nick.js?v=1"></script>
-<script type="module" src="app/3d.js?v=40"></script>
+<script type="module" src="app/3d.js?v=42"></script>
 </body>
 </html>
