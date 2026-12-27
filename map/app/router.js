@@ -366,7 +366,16 @@
       if (!path) {
         leg.push({ x: B.x, z: B.z, cls: 0 });
       } else if (sameEdge) {
-        leg.push({ x: B.x, z: B.z, cls: eAs[0].cls });
+        // Обе точки у одного куска дороги. По полю идём только до дороги и от дороги,
+        // а между ними — по самой дороге, даже если точки стоят по разные стороны.
+        const a0 = eAs[0], b0 = eBs[0];
+        if (Math.hypot(a0.px - A.x, a0.pz - A.z) > 2) leg.push({ x: a0.px, z: a0.pz, cls: 0 });
+        if (Math.hypot(b0.px - B.x, b0.pz - B.z) > 2) {
+          leg.push({ x: b0.px, z: b0.pz, cls: a0.cls });
+          leg.push({ x: B.x, z: B.z, cls: 0 });
+        } else {
+          leg.push({ x: B.x, z: B.z, cls: a0.cls });
+        }
       } else {
         // Если первый/последний отрезок пути уходит назад мимо проекции точки А/Б на дорогу — начинаем с проекции
         const a0 = eAs[0], b0 = eBs[0];

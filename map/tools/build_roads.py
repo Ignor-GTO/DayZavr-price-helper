@@ -77,9 +77,19 @@ def extract_local_segments(model_entry, models_dir: Path):
         center = (float(cx), cy, float(cz))
         return [(center, (float(a[0]), float(a[1]), float(a[2]))) for a in arms]
 
-    # Обычный сегмент дороги: в DayZ дорога всегда идёт вдоль локальной оси Z (от zmin к zmax)
+    # Обычный сегмент дороги: в DayZ дорога всегда идёт вдоль локальной оси Z (от zmin к zmax).
+    # Деревянные мосты без покрытия лежат вдоль X: если брать Z, получается короткий обрубок поперёк моста.
     z = pts[:, 2]
     zmin, zmax = float(z.min()), float(z.max())
+    xs = pts[:, 0]
+    xmin, xmax = float(xs.min()), float(xs.max())
+    if base.startswith("bridge_") and (xmax - xmin) > (zmax - zmin):
+        if xmax - xmin < 0.5:
+            return []
+        tol = min(0.3, (xmax - xmin) * 0.05)
+        a = pts[xs <= xmin + tol].mean(axis=0)
+        b = pts[xs >= xmax - tol].mean(axis=0)
+        return [((float(a[0]), float(a[1]), float(a[2])), (float(b[0]), float(b[1]), float(b[2])))]
     if zmax - zmin < 0.5:
         return []
     tol = min(0.3, (zmax - zmin) * 0.05)
@@ -98,6 +108,7 @@ def main():
     cdir = d3 / "chunks"
 
     road_models = {}
+    bridge_ids = set()
     for idx, m in enumerate(models):
         cls = classify_road(m["n"])
         if not cls:
@@ -105,11 +116,15 @@ def main():
         segs = extract_local_segments(m, mdir)
         if segs:
             road_models[idx] = (cls, segs)
+            base = m["n"].lower().replace("/", "\\").rsplit("\\", 1)[-1]
+            if base.startswith("bridge_"):
+                bridge_ids.add(idx)
     print(f"Дорожных моделей: {len(road_models)}", flush=True)
 
     # Сбор всех мировых отрезков из чанков
     rec_dt = np.dtype([("m", "<u2"), ("x", "<i2"), ("z", "<i2"), ("y", "<f4"), ("r", "<i2", 9)])
     world_segs = []  # (x1, z1, x2, z2, cls)
+    bridge_segs = []  # торцы мостов: подъездная дорога часто не доходит до настила
     for cf in sorted(cdir.glob("*.bin")):
         cx, cz = map(int, cf.stem.split("_"))
         ox = (cx + 0.5) * chunk_sz
@@ -131,6 +146,8 @@ def main():
                 z2 = Z + r2 * bx + r5 * by - r8 * bz
                 if math.hypot(x2 - x1, z2 - z1) >= 0.5:
                     world_segs.append((x1, z1, x2, z2, cls))
+                    if mi in bridge_ids:
+                        bridge_segs.append((x1, z1, x2, z2))
     print(f"Мировых сегментов дорог: {len(world_segs)}", flush=True)
 
     # Сварка узлов в радиусе SNAP м (пространственная сетка)
@@ -289,6 +306,137 @@ def main():
             adj[u].add(best_v); adj[best_v].add(u)
             stitched += 1
     print(f"Дошито стыков: {stitched}", flush=True)
+
+    # 3) Мост и дорога у настила: кусок подъезда бывает в 15–35 м, обычная дошивка 12 м его не берёт.
+    # Стыкуем только вдоль оси моста и только если иначе объезд длинный или его нет.
+    adj = build_adj()
+
+    def nearest_node(x, z, max_d):
+        best_i, best_d = -1, max_d * max_d
+        gx, gz = int(x // 20), int(z // 20)
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for ni in bgrid.get((gx + dx, gz + dz), ()):
+                    nx, nz, _ = nodes[ni]
+                    dd = (nx - x) ** 2 + (nz - z) ** 2
+                    if dd < best_d:
+                        best_d = dd
+                        best_i = ni
+        return best_i
+
+    def graph_dist(src, dst, limit):
+        if src == dst:
+            return 0.0
+        dist = {src: 0.0}
+        queue = [src]
+        qi = 0
+        while qi < len(queue):
+            u = queue[qi]
+            qi += 1
+            ux, uz, _ = nodes[u]
+            for v in adj[u]:
+                if v in dist:
+                    continue
+                vx, vz, _ = nodes[v]
+                nd = dist[u] + math.hypot(vx - ux, vz - uz)
+                if nd > limit:
+                    continue
+                dist[v] = nd
+                if v == dst:
+                    return nd
+                queue.append(v)
+        return None
+
+    def heading_toward(u, tx, tz):
+        ux, uz, _ = nodes[u]
+        dx, dz = tx - ux, tz - uz
+        length = math.hypot(dx, dz) or 1.0
+        dx, dz = dx / length, dz / length
+        best = -1.0
+        for nb in adj[u]:
+            hx, hz = ux - nodes[nb][0], uz - nodes[nb][1]
+            hl = math.hypot(hx, hz) or 1.0
+            best = max(best, (hx / hl) * dx + (hz / hl) * dz)
+        return best
+
+    def add_join(u, v):
+        key = (u, v) if u < v else (v, u)
+        if key in edges_map:
+            return False
+        edges_map[key] = min(node_best_cls(adj, u), node_best_cls(adj, v))
+        adj[u].add(v)
+        adj[v].add(u)
+        return True
+
+    # сетка шага 2 была с шагом 12 м; для поиска соседей моста пересоберём с шагом 20 м
+    bgrid = defaultdict(list)
+    for i, (x, z, _) in enumerate(nodes):
+        bgrid[(int(x // 20), int(z // 20))].append(i)
+
+    bridge_joins = 0
+    for x1, z1, x2, z2 in bridge_segs:
+        dx, dz = x2 - x1, z2 - z1
+        length = math.hypot(dx, dz) or 1.0
+        ux, uz = dx / length, dz / length
+        for ex, ez, sx, sz in ((x1, z1, -ux, -uz), (x2, z2, ux, uz)):
+            end = nearest_node(ex, ez, 6.0)
+            if end < 0:
+                continue
+            best = None
+            gx, gz = int(ex // 20), int(ez // 20)
+            for ox in (-2, -1, 0, 1, 2):
+                for oz in (-2, -1, 0, 1, 2):
+                    for ni in bgrid.get((gx + ox, gz + oz), ()):
+                        if ni == end or not adj[ni]:
+                            continue
+                        nx, nz, _ = nodes[ni]
+                        vx, vz = nx - ex, nz - ez
+                        along = vx * sx + vz * sz
+                        lateral = abs(vx * sz - vz * sx)
+                        dist = math.hypot(vx, vz)
+                        if along < 8 or dist > 36 or lateral > 9:
+                            continue
+                        if best is None or dist < best[0]:
+                            best = (dist, ni)
+            if best is None:
+                continue
+            dist, ni = best
+            # Короткий зазор — мост выходит на дорогу рядом. Длинный стык допустим,
+            # только если дорога сама смотрит на мост, а не проходит мимо.
+            if dist > 20 and heading_toward(ni, nodes[end][0], nodes[end][1]) < 0.75:
+                continue
+            linked = graph_dist(end, ni, 55)
+            if linked is not None and linked < dist + 25:
+                continue
+            if add_join(end, ni):
+                bridge_joins += 1
+                print(f"  мост {nodes[end][0]:.1f},{nodes[end][1]:.1f} -> {nodes[ni][0]:.1f},{nodes[ni][1]:.1f} {dist:.1f} м", flush=True)
+    print(f"Мостов состыковано с дорогой: {bridge_joins}", flush=True)
+
+    # Разрыв подъезда сразу за мостом: оба куска смотрят друг на друга, но между ними 12–20 м.
+    gap_joins = 0
+    centers = [((a + c) * 0.5, (b + d) * 0.5) for a, b, c, d in bridge_segs]
+    near = []
+    for i, (x, z, _) in enumerate(nodes):
+        if adj[i] and any((x - cx) ** 2 + (z - cz) ** 2 < 45 * 45 for cx, cz in centers):
+            near.append(i)
+    for i in near:
+        ix, iz, _ = nodes[i]
+        for j in near:
+            if j <= i or j in adj[i]:
+                continue
+            jx, jz, _ = nodes[j]
+            dist = math.hypot(jx - ix, jz - iz)
+            if dist < 8 or dist > 20:
+                continue
+            if heading_toward(i, jx, jz) < 0.9 or heading_toward(j, ix, iz) < 0.9:
+                continue
+            linked = graph_dist(i, j, 60)
+            if linked is not None:
+                continue
+            if add_join(i, j):
+                gap_joins += 1
+    print(f"Разрывов у мостов закрыто: {gap_joins}", flush=True)
 
     # Округляем координаты до 0.5 м для компактности
     flat_n = []
