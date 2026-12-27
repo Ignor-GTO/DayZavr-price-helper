@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="app/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="app/style.css?v=31">
+<link rel="stylesheet" href="app/peers_bar.css?v=1">
 </head>
 <body>
 <div id="top-tabs">
@@ -76,6 +77,9 @@
       <li><code>Num 3</code> — Поворот карты по курсу (навигатор)</li>
       <li><code>Num 4</code> — Свернуть / развернуть боковую панель</li>
       <li><code>Num 5</code> — Убрать маршрут / построить снова</li>
+      <li><code>Num 6</code> — Показать следующего друга</li>
+      <li><code>Num 7</code> — Вернуться ко мне</li>
+      <li><code>Num 8</code> — Маршрут к выбранному другу (или к ближайшему)</li>
       <li><code>Num +</code> / <code>Num -</code> — Приблизить / Отдалить карту</li>
     </ul>
   </div>
@@ -194,6 +198,8 @@
         <li><kbd>Num 1</kbd> — Live GPS, <kbd>Num 2</kbd> — следить за игроком</li>
         <li><kbd>Num 3</kbd> — карта по курсу, <kbd>Num 4</kbd> — панель</li>
         <li><kbd>Num 5</kbd> — убрать маршрут, ещё раз — построить снова</li>
+        <li><kbd>Num 6</kbd> — следующий друг, <kbd>Num 7</kbd> — вернуться ко мне</li>
+        <li><kbd>Num 8</kbd> — маршрут к другу</li>
         <li><kbd>Num +</kbd> / <kbd>Num -</kbd> — приблизить и отдалить</li>
       </ul>
       <p class="note">Эти клавиши работают, пока открыт DayzHelper. Сменить их можно в меню цен, раздел «Клавиши».</p>
@@ -202,7 +208,7 @@
       <h3>Маршрут</h3>
       <p class="note">Правый клик по карте → «Маршрут сюда». Можно ехать по дорогам или идти пешком. Кнопка 📡 в карточке маршрута ставит старт на вашу позицию, пока включён Live GPS. Перед поворотом поверх игры, сверху по центру, появляется стрелка манёвра: плавно, направо, резко или разворот. Окно двигается мышкой с зажатым левым Shift, в том числе когда открыто меню цен.</p>
       <h3>Друзья и метки</h3>
-      <p class="note">Ник задаётся во вкладке «Настройки». Друзья видны на 2D- и 3D-карте, пока у них открыта программа и включён Live GPS. Если связь пропала, последняя точка остаётся красной с подписью «Игрок офлайн» или «Ты офлайн». Свои метки хранятся на этом компьютере. «Отправить мои метки» показывает их друзьям, чужие метки подписаны ником.</p>
+      <p class="note">Ник задаётся во вкладке «Настройки». Друзья видны на 2D- и 3D-карте, пока у них открыта программа и включён Live GPS. Список справа показывает расстояние и направление: нажмите на ник, чтобы увидеть друга, 🧭 строит к нему маршрут, 📍 возвращает к вам. Ник можно вписать и в поиск. Если связь пропала, последняя точка остаётся красной с подписью «Игрок офлайн» или «Ты офлайн». Свои метки хранятся на этом компьютере. «Отправить мои метки» показывает их друзьям, чужие метки подписаны ником.</p>
       <h3>Цены</h3>
       <p class="note">Вкладка «Цены товаров» берёт общую таблицу. Без сети остаётся последняя скачанная копия.</p>
       <h3>Координаты</h3>
@@ -312,7 +318,7 @@
 <script src="data/detected.js"></script>
 <script src="data/loot_catalog.js"></script>
 <script src="data/roads_chernarus.js"></script>
-<script src="app/router.js?v=6"></script>
+<script src="app/router.js?v=7"></script>
 <script>
   // данные всех собранных карт (список пишет tools\build_map.py)
   for (const m of window.DZ_MAPS || []) document.write(`<script src="data/${m.key}.js"><\/script>`);
@@ -323,6 +329,7 @@
 <script src="app/icons.js?v=2" defer></script>
 <script src="app/marks_sync.js?v=3" defer></script>
 <script src="app/peers.js?v=3" defer></script>
-<script src="app/map.js?v=41" defer></script>
+<script src="app/peers_bar.js?v=1" defer></script>
+<script src="app/map.js?v=42" defer></script>
 </body>
 </html>

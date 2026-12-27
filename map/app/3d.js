@@ -98,6 +98,11 @@ window.addEventListener('keydown', e => {
     if (appCmds === false) $('hud').classList.toggle('collapsed');
     return;
   }
+  if (window.DZPeerBar && DZPeerBar.KEYS[e.code]) {
+    e.preventDefault();
+    if (appCmds === false) DZPeerBar.command(DZPeerBar.KEYS[e.code]);
+    return;
+  }
   if (e.code === 'Escape') { hideMenu(); if (ruler3D.on) finishRuler3D(); return; }
   if (e.code === 'KeyV' && walkMode && !e.repeat) { toggleWalkView(); return; }
   keys.add(e.code);
@@ -922,19 +927,24 @@ function renderGotoResults(q) {
   const box = $('goto-results');
   const hits = gotoHits(q);
   const loot = lootHits3(q);
+  const friends = window.DZPeerBar ? DZPeerBar.hits(q) : [];
   box.innerHTML = '';
   if (!normPlace(q)) { box.classList.remove('on'); return hits; }
-  if (!hits.length && !loot.length) box.innerHTML = '<div><small>Ничего не найдено</small></div>';
+  if (!hits.length && !loot.length && !friends.length) box.innerHTML = '<div><small>Ничего не найдено</small></div>';
   const rows = [];
+  friends.forEach((p) => rows.push({ label: `👤 ${p.n}`, kind: p.off ? 'друг · не в сети' : 'друг · в сети', peer: p.n }));
   hits.forEach((p) => rows.push({ label: p.name, kind: PLACE_KIND[p.type] || p.type || '', place: p }));
   loot.forEach((it) => rows.push({ label: it.n, kind: 'лут · ' + lootBuildings3(it).length + ' зд.', loot: it }));
   rows.forEach((r, i) => {
     const row = document.createElement('div');
     if (i === 0) row.className = 'sel';
-    row.innerHTML = `<span>${r.label}</span><small>${r.kind}</small>`;
+    row.innerHTML = '<span></span><small></small>';
+    row.firstChild.textContent = r.label;   // ник приходит из общей таблицы: только текстом
+    row.lastChild.textContent = r.kind;
     row.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      if (r.loot) highlightLoot3(r.loot, true);
+      if (r.peer) DZPeerBar.show(r.peer);
+      else if (r.loot) highlightLoot3(r.loot, true);
       else { clearLootHi3(true); goTo(r.place.x, r.place.z); }
       box.classList.remove('on');
       $('goto').value = r.label;
@@ -960,7 +970,8 @@ $('goto').addEventListener('keydown', e => {
   const rows = renderGotoResults(e.target.value);
   const hit = rows[0];
   if (!hit) return;
-  if (hit.loot) highlightLoot3(hit.loot, true);
+  if (hit.peer) DZPeerBar.show(hit.peer);
+  else if (hit.loot) highlightLoot3(hit.loot, true);
   else { clearLootHi3(true); goTo(hit.place.x, hit.place.z); }
   $('goto-results').classList.remove('on');
   e.target.blur();
@@ -2863,6 +2874,28 @@ function toggleGps3D() {
   if (route3D.fromMe) rebuildRoute3D();
 }
 
+// Список друзей (peers_bar.js): показать друга, вернуться к себе, маршрут к другу
+window.DZ_PEER_VIEW = {
+  go(p) {
+    if (walkMode) toggleWalk();
+    gps3D.follow = false;   // иначе камера на следующем кадре вернётся к игроку
+    setFollowRebuildMode(false);
+    updateGpsUi3D();
+    goTo(p.x, p.z, 180);
+  },
+  home() {
+    if (!gps3D.on || !gps3D.pos) return false;
+    gps3D.follow = false;
+    look.yaw = 0; look.pitch = -Math.PI / 4;   // после взгляда на друга сверху камера снова смотрит на игрока
+    applyLook();
+    $('gps-follow').click();
+    return true;
+  },
+  route: (p) => routeFromMe3D(p.x, p.z),
+  rot: () => -look.yaw * 180 / Math.PI,
+  toast,
+};
+
 // Num 4 из приложения: та же команда, что сворачивает боковую панель на 2D
 async function pollCmds3D() {
   try {
@@ -2875,6 +2908,7 @@ async function pollCmds3D() {
       else if (c === 'map_gps') $('gps-toggle')?.click();
       else if (c === 'map_route') toggleRoute3D();
       else if (c === 'map_follow') $('gps-follow')?.click();
+      else if (window.DZPeerBar) DZPeerBar.command(c);
     }
   } catch {
     if (appCmds !== true) appCmds = false;

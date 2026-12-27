@@ -53,12 +53,17 @@ KEYS = {"cursor": [66, "F8"], "center": [67, "F9"], "auto": [68, "F10"], "panel"
         "map_rot": [81, "Num 3", True], "map_side": [75, "Num 4", True],
         "map_route": [76, "Num 5", True],
         "map_zin": [78, "Num +", True],
-        "map_zout": [74, "Num -", True]}
+        "map_zout": [74, "Num -", True],
+        # новые — в конце: если человек уже занял такую клавишу, сработает его прежняя команда
+        "map_peer": [77, "Num 6", True], "map_me": [71, "Num 7", True],
+        "map_peer_route": [72, "Num 8", True]}
 KEY_TITLES = {"cursor": "Предмет под курсором", "center": "Предмет на земле",
               "auto": "Автоанализ вкл/выкл", "panel": "Открыть/закрыть меню", "sync": "Обновить цены",
               "map_gps": "Карта: GPS вкл/выкл", "map_follow": "Карта: Следить",
               "map_rot": "Карта: Курс", "map_side": "Карта: Свернуть панель",
               "map_route": "Карта: Убрать/вернуть маршрут",
+              "map_peer": "Карта: Следующий друг", "map_me": "Карта: Вернуться ко мне",
+              "map_peer_route": "Карта: Маршрут к другу",
               "map_zin": "Карта: Приблизить",
               "map_zout": "Карта: Отдалить"}
 
@@ -2328,7 +2333,7 @@ class App:
                         self.set_tab("settings")
                     else:
                         self.show_panel()
-                elif cmd in ("map_gps", "map_follow", "map_rot", "map_side", "map_route", "map_zin", "map_zout"):
+                elif isinstance(cmd, str) and cmd.startswith("map_"):
                     if map_bridge:
                         map_bridge.push_cmd(cmd)
                 elif cmd == "check_update":

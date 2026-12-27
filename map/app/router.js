@@ -325,7 +325,8 @@
         acc = 0;
       }
     }
-    const end = pts[pts.length - 1];
+    const end = pts[pts.length - 1], prev = pts[pts.length - 2];
+    acc += Math.hypot(end.x - prev.x, end.z - prev.z);   // цикл выше до последнего отрезка не доходит
     const endTown = nearestPlace(places, end.x, end.z, 500);
     out.push({ x: end.x, z: end.z, dir: '🏁', dist: acc, text: endTown ? `Прибытие (${endTown})` : 'Прибытие в точку назначения' });
     return out;

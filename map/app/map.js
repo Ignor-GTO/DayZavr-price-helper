@@ -838,6 +838,9 @@
     const out = [];
     const c = parseCoords(q);
     if (c) out.push({ label: `Перейти к ${fmtPos(c.x, c.z)}`, kind: `X ${Math.round(c.x)} · Y ${Math.round(c.z)}`, x: c.x, z: c.z, zoom: baseZoom(D) - 0.5, pulse: true });
+    for (const p of window.DZPeerBar ? DZPeerBar.hits(q) : []) {
+      out.push({ label: `👤 ${p.n}`, kind: p.off ? "друг · не в сети" : "друг · в сети", peer: p.n });
+    }
     const hits = D.places.filter((p) => norm(p.name).includes(n) || norm(p.aka || "").includes(n))
       .sort((a, b) => (norm(a.name).startsWith(n) || norm(a.aka || "").startsWith(n) ? 0 : 1) - (norm(b.name).startsWith(n) || norm(b.aka || "").startsWith(n) ? 0 : 1) || a.name.localeCompare(b.name, "ru"));
     for (const p of hits.slice(0, 12)) {
@@ -913,7 +916,8 @@
     if (it) highlightLoot(it, false);
   }
   function pickSearch(r) {
-    if (r.loot) highlightLoot(r.loot, true);
+    if (r.peer) { $("#search").blur(); $("#search-results").classList.remove("on"); DZPeerBar.show(r.peer); }
+    else if (r.loot) highlightLoot(r.loot, true);
     else { clearLootHi(true); goTo(r); }
   }
   function goTo(r) {
@@ -1634,6 +1638,11 @@
         if (appCmds === false) toggleRoute();
         return;
       }
+      if (window.DZPeerBar && DZPeerBar.KEYS[e.code]) {
+        e.preventDefault();
+        if (appCmds === false) DZPeerBar.command(DZPeerBar.KEYS[e.code]);
+        return;
+      }
       const k = e.key.toLowerCase();
       const act = {
         escape: () => { hideMenu(); if (ruler.on) finishRuler(); else if (ruler.pts.length) resetRuler(); },
@@ -1991,6 +2000,7 @@
         else if (c === "map_follow") $("#gps-follow")?.click();
         else if (c === "map_rot") $("#gps-rot")?.click();
         else if (c === "map_route") toggleRoute();
+        else if (window.DZPeerBar && DZPeerBar.command(c)) continue;
         else if (c === "map_side") toggleSide(!UI.side);
         else if (c === "map_zin" && map) map.zoomIn();
         else if (c === "map_zout" && map) map.zoomOut();
@@ -2043,6 +2053,29 @@
       if (off) mk.bindTooltip(p.me ? "Ты офлайн" : "Игрок офлайн", { direction: "top", offset: [0, -14], className: "peer-tip", opacity: 1 });
     }
   }
+  // Список друзей (peers_bar.js): показать друга, вернуться к себе, маршрут к другу
+  let peerBack = null;   // какой был масштаб, пока смотрели на себя
+  window.DZ_PEER_VIEW = {
+    go(p) {
+      if (!map) return;
+      if (gps.follow || peerBack == null) peerBack = map.getZoom();
+      gps.follow = false;   // иначе карта на следующем кадре вернётся к игроку
+      updateGpsUi();
+      goTo({ x: p.x, z: p.z, zoom: 5 });
+    },
+    home() {
+      if (!map || !gps.on || !gps.pos) return false;
+      map.stop();
+      map.setView(toLL(gps.pos[0], gps.pos[1]), peerBack == null ? map.getZoom() : peerBack, { animate: false });
+      peerBack = null;
+      gps.follow = true;
+      updateGpsUi();
+      return true;
+    },
+    route: (p) => routeFromMe(p.x, p.z),
+    rot: () => (gps.on && gps.rot ? gps.rotAngle : 0),
+    toast: (text) => toast(text, 3000),
+  };
   function refreshPeerButton() {
     const btn = $("#peer-sync");
     const on = localStorage.getItem("dzmap.peer_on") === "1";
