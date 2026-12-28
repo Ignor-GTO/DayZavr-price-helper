@@ -866,6 +866,316 @@ async def parse_fullmap_coords(sct) -> tuple[float | None, float | None]:
         return None, None
 
 
+# ---------- координаты курсора на большой карте ----------
+# Под строкой игрока игра пишет «КУРСОР 7 569 · 2 042   1,1 км от вас».
+
+_SEP = "·•.,-–—:;*"
+_CURSOR_LABEL = re.compile(r"^[кkxхcс][уyu][рp][сcs][оo0][рp]", re.IGNORECASE)
+
+
+def _ocr_rows(res) -> list[list[tuple[float, float, float, float, str]]]:
+    """Слова OCR, разложенные по строкам сверху вниз и слева направо: (x0, x1, cy, h, текст).
+    Сам OCR перемешивает строки подвала карты, поэтому порядок берём по положению слов."""
+    words = []
+    for line in res.lines:
+        for wd in line.words:
+            r = wd.bounding_rect
+            words.append((r.x, r.x + r.width, r.y + r.height / 2, r.height, wd.text))
+    words.sort(key=lambda w: w[2])
+    rows: list[list] = []
+    for w in words:
+        if rows:
+            row = rows[-1]
+            cy = sum(v[2] for v in row) / len(row)
+            hh = max(v[3] for v in row)
+            if abs(w[2] - cy) <= max(hh, w[3]) * 0.6:
+                row.append(w)
+                continue
+        rows.append([w])
+    for row in rows:
+        row.sort(key=lambda w: w[0])
+    return rows
+
+
+def _row_text(row) -> str:
+    return " ".join(w[4] for w in row)
+
+
+def _num_word(text: str) -> str | None:
+    """Слово из цифр и разделителей, иначе None."""
+    t = text.translate(_OCR_DIGITS).replace("I", "1").replace("l", "1").replace("|", "1")
+    if t and all(ch.isdigit() or ch in _SEP for ch in t):
+        return t
+    return None
+
+
+def _coord_side(groups: list[str]) -> float | None:
+    if len(groups) == 1 and 1 <= len(groups[0]) <= 5:
+        v = float(groups[0])
+    elif len(groups) == 2 and 1 <= len(groups[0]) <= 2 and len(groups[1]) == 3:
+        v = float(groups[0] + groups[1])
+    else:
+        return None
+    return v if 0.0 <= v <= WORLD_SIZE else None
+
+
+def _player_row(row, loose: bool = False) -> tuple[float, float] | None:
+    """Строка игрока. Разделитель OCR иногда читает как «-» или теряет, проверка по квадрату остаётся.
+    loose — OCR потерял и «кв.»: так читаем, только если ниже уже видна подпись «КУРСОР»."""
+    text = _row_text(row)
+    x, z = parse_coord_line(text)
+    if x is not None:
+        return x, z
+    t = text.translate(_OCR_DIGITS)
+    m = re.search(r"(\d[\d\s·•.,\-–—]*?)\s*(?:кв|KB|KV|кB)\s*\.?\s*(\d{1,3})\s*[·•.,\-–—]?\s*(\d{3})(?!\d)",
+                  t, re.IGNORECASE)
+    if m:
+        body, qx, qy = m.group(1), float(m.group(2)), float(m.group(3))
+    elif loose:
+        # Квадрат стоит отдельно справа от координат
+        hh = max(w[3] for w in row)
+        cut = None
+        for i in range(1, len(row)):
+            if row[i][0] - row[i - 1][1] > hh * 1.2:
+                q = re.match(r"(?:[^\d\s]{1,3}\s*)?(\d{1,3})\s*[·•.,\-–—]?\s*(\d{3})(?!\d)",
+                             _row_text(row[i:i + 4]).translate(_OCR_DIGITS).strip())
+                if q:
+                    cut = i
+                    break
+        if cut is None:
+            return None
+        body = " ".join(n for n in (_num_word(w[4]) for w in row[:cut]) if n)
+        qx, qy = float(q.group(1)), float(q.group(2))
+    else:
+        return None
+    segs = [s.split() for s in re.split(r"[·•.,\-–—]+", body) if s.strip()]
+    pairs = []
+    if len(segs) == 2:
+        pairs.append((segs[0], segs[1]))
+    elif len(segs) == 1:
+        gs = segs[0]
+        pairs += [(gs[:k], gs[k:]) for k in range(1, len(gs))]
+    found = set()
+    for a, b in pairs:
+        fa, fb = _coord_side(a), _coord_side(b)
+        if fa is None or fb is None:
+            continue
+        x = _fit_square(fa, qx * 100.0)
+        z = _fit_square(fb, WORLD_SIZE - (qy + 1) * 100.0)
+        if x is not None and z is not None:
+            found.add((x, z))
+    return found.pop() if len(found) == 1 else None
+
+
+def _parse_distance(text: str) -> tuple[float, float] | None:
+    """«1,1 км от вас» или «320 м от вас» → (метры, допуск)."""
+    t = re.sub(r"^[лЛlI|]", "1", text.strip())
+    t = re.sub(r"^(\d+\s*[,.]\s*)[лЛlI|]", r"\g<1>1", t)
+    t = re.sub(r"^(\d) (\d\s*[,.]\s*\d\s*[кkКK][мmМM])", r"\1\2", t)
+    m = re.match(r"(\d{1,4})(?:\s*[,.]\s*(\d))?\s*([кkКK]?[мmМM])", t)
+    if not m:
+        return None
+    whole, frac, unit = m.groups()
+    if len(unit) == 2:
+        val = float(whole) * 1000 + (float(frac) * 100 if frac else 0)
+        return val, (120.0 if frac else 550.0)
+    return float(whole), 15.0
+
+
+def parse_cursor_row(row, me: tuple[float, float], check: bool = True) -> tuple[tuple[float, float] | None, bool]:
+    """Координаты курсора из строки подвала. Второе значение — сошлись ли они с расстоянием «от вас»."""
+    start = None
+    row = list(row)
+    for i, w in enumerate(row):
+        if _CURSOR_LABEL.match(w[4]):
+            row = row[i:]
+            break
+    for i, w in enumerate(row):
+        txt = w[4]
+        lab = _CURSOR_LABEL.match(txt)
+        if lab and len(txt) > lab.end():
+            rest = _num_word(txt[lab.end():])
+            if rest:
+                row = [(w[0], w[1], w[2], w[3], rest)] + list(row[i + 1:])
+                start = 0
+                break
+            continue
+        nw = _num_word(txt)
+        if nw and any(ch.isdigit() for ch in nw):
+            start = i
+            break
+    if start is None:
+        return None, False
+
+    hh = max(w[3] for w in row)
+    parts: list[str] = []
+    end = start
+    prev = None
+    for i in range(start, len(row)):
+        w = row[i]
+        nw = _num_word(w[4])
+        if nw is None:
+            break
+        digits = sum(ch.isdigit() for p in parts for ch in p)
+        # Между парой координат и расстоянием промежуток шире, чем внутри пары
+        if prev is not None and digits >= 4 and w[0] - prev[1] > hh * 1.3:
+            break
+        if "," in nw and digits >= 4:
+            break
+        parts.append(nw)
+        prev = w
+        end = i + 1
+    tail = " ".join(w[4] for w in row[end:])
+    dist = _parse_distance(tail)
+
+    def candidates(ps):
+        s = " ".join(ps)
+        segs = [g for g in re.split(r"[·•.,\-–—:;*]+", s) if g.strip()]
+        out = []
+        if len(segs) == 2:
+            a, b = (_coord_side(g.split()) for g in segs)
+            if a is not None and b is not None:
+                out.append((a, b))
+        elif len(segs) == 1:
+            gs = segs[0].split()
+            for k in range(1, len(gs)):
+                a, b = _coord_side(gs[:k]), _coord_side(gs[k:])
+                if a is not None and b is not None:
+                    out.append((a, b))
+        return out
+
+    cands = candidates(parts)
+    # Расстояние могло прилипнуть к координатам: «… 2 042 2 км»
+    if not cands and len(parts) > 1 and dist is None:
+        d2 = _parse_distance(" ".join([parts[-1], tail]))
+        c2 = candidates(parts[:-1])
+        if d2 and c2:
+            cands, dist = c2, d2
+    if not cands:
+        return None, False
+
+    if dist is None or not check:
+        return (cands[0], False) if len(cands) == 1 else (None, False)
+
+    want, tol = dist
+    ok = [c for c in cands if abs(math.hypot(c[0] - me[0], c[1] - me[1]) - want) <= tol]
+    if len(ok) == 1:
+        return ok[0], True
+    if ok:
+        return None, False
+    # OCR мог потерять первую цифру: подбираем тысячи по расстоянию
+    fixed = set()
+    for a, b in cands:
+        for k in range(1, int(WORLD_SIZE // 1000) + 1):
+            for na, nb in ((a + k * 1000, b), (a, b + k * 1000)):
+                if (na != a and a >= 1000) or (nb != b and b >= 1000):
+                    continue
+                if na <= WORLD_SIZE and nb <= WORLD_SIZE and \
+                        abs(math.hypot(na - me[0], nb - me[1]) - want) <= tol:
+                    fixed.add((na, nb))
+    if len(fixed) == 1:
+        return fixed.pop(), True
+    return None, False
+
+
+def cursor_box(rect) -> dict:
+    """Подвал большой карты в окне игры (x, y, ширина, высота)."""
+    x, y, w, h = rect
+    return {"left": x + int(w * 0.25), "top": y + int(h * 0.88),
+            "width": int(w * 0.60), "height": h - int(h * 0.88)}
+
+
+def _footer(im: Image.Image) -> Image.Image:
+    """Оставляет тёмную полосу подвала внизу снимка, чтобы подписи карты не мешали OCR."""
+    g = np.asarray(im.convert("L"))
+    med = np.median(g, axis=1)
+    top = len(med)
+    while top > 0 and med[top - 1] < 40:
+        top -= 1
+    if len(med) - top < max(12, len(med) * 0.15):
+        return im
+    return im.crop((0, top, im.width, im.height))
+
+
+async def read_cursor_coords(im: Image.Image, game_h: int = 1080):
+    """Читает подвал большой карты. Возвращает (игрок, курсор).
+    Игрок None — карта закрыта. Курсор None — карта открыта, но строку курсора не разобрать."""
+    im = _footer(im)
+    base = max(1.0, min(4.0, 2160.0 / max(game_h, 1)))
+    me = None
+    seen: list[tuple[float, float]] = []
+    doubt: list[tuple[float, float]] = []   # не сошлись с расстоянием: верим, только если прочитаны дважды
+    early: list = []
+    for n, (lang, k) in enumerate((("ru", base), ("en", base), ("ru", base * 1.5), ("en", base * 1.5))):
+        up = im.resize((int(im.width * k), int(im.height * k)), Image.Resampling.BICUBIC)
+        try:
+            res = await winocr.recognize_pil(up, lang)
+        except Exception:
+            continue
+        rows = _ocr_rows(res)
+        cur = None
+        for i, row in enumerate(rows):
+            below = rows[i + 1] if i + 1 < len(rows) else []
+            got = _player_row(row, loose=any(_CURSOR_LABEL.match(w[4]) for w in below))
+            if got is None:
+                continue
+            me = got
+            cy = sum(w[2] for w in row) / len(row)
+            hh = max(w[3] for w in row)
+            # По краям подвала свои подписи: берём только то, что под строкой игрока
+            kv = next((w for w in row if re.match(r"(?:кв|KB|KV|кB)", w[4], re.IGNORECASE)), None)
+            mid = kv[0] if kv else (row[0][0] + row[-1][1]) / 2
+            left, right = mid - hh * 28, mid + hh * 20
+            for nxt in rows[i + 1:]:
+                ny = sum(w[2] for w in nxt) / len(nxt)
+                if ny - cy > hh * 3.5:
+                    break
+                near = [w for w in nxt if left <= w[0] <= right]
+                if near:
+                    cur = near
+                    break
+            break
+        if cur is None and me is not None and rows:
+            # Строка игрока в этом проходе не сошлась: курсор — нижняя строка подвала
+            if any(_CURSOR_LABEL.match(w[4]) for w in rows[-1]) and _player_row(rows[-1]) is None:
+                cur = rows[-1]
+        if me is None:
+            if n == 0 and len(re.findall(r"\d{3}", res.text or "")) < 2:
+                return None, None
+            if rows and any(_CURSOR_LABEL.match(w[4]) for w in rows[-1]):
+                early.append(rows[-1])
+            continue
+        todo, early = early + ([cur] if cur else []), []
+        for row in todo:
+            pos, sure = parse_cursor_row(row, me)
+            if pos is None:
+                raw, _ = parse_cursor_row(row, me, check=False)
+                if raw is not None and min(raw) >= 1000:
+                    if raw in doubt:
+                        return me, raw
+                    doubt.append(raw)
+                continue
+            if sure or pos in seen:
+                return me, pos
+            seen.append(pos)
+    if me is None and early:
+        # Строку игрока не разобрать, но подпись «КУРСОР» есть: берём свежую точку GPS
+        with STATE_LOCK:
+            st = dict(STATE)
+        if st["ok"] and st["x"] is not None and time.time() - st["ts"] < 10:
+            me = (st["x"], st["z"])
+            for row in early:
+                pos, sure = parse_cursor_row(row, me)
+                if pos is None:
+                    continue
+                if sure or pos in seen:
+                    return me, pos
+                seen.append(pos)
+    if me is not None and len(seen) == 1 and min(seen[0]) >= 1000:
+        return me, seen[0]
+    return me, None
+
+
 def saved_cell(region: dict) -> float | None:
     cell = region.get("cell")
     return float(cell) if isinstance(cell, (int, float)) and 25.0 < cell < 300.0 else None

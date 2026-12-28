@@ -1127,6 +1127,19 @@
     gps.routeAt = { x: me.x, z: me.z, t: performance.now() };
     rebuildRoute();
   }
+  // Ctrl + средняя кнопка на игровой карте: «route_to:x:z:мойX:мойZ»
+  function routeToGameCursor(cmd) {
+    const [x, z, mx, mz] = cmd.split(":").slice(1).map(Number);
+    if (!map || !D || ![x, z, mx, mz].every(Number.isFinite)) return;
+    gps.reach = {};
+    if (gps.course) gps.course.wrongAt = 0;
+    routeState.pts = [{ x: mx, z: mz }, { x, z }];
+    routeState.fromMe = true;
+    routeState.off = false;
+    gps.routeAt = { x: mx, z: mz, t: performance.now() };
+    rebuildRoute();
+    toast(`🚩 Маршрут до ${x} ${z}`, 3000);
+  }
   // Стереть маршрут с экрана: линия, метки, карточка, полоса сверху, подсказка в игре
   function wipeRoute() {
     routeRes = null;
@@ -2225,6 +2238,7 @@
         else if (c === "rot_on" || c === "rot_off") { if (gps.rot !== (c === "rot_on")) $("#gps-rot")?.click(); }
         else if (c === "map_route") toggleRoute();
         else if (c === "map_alt") switchAltRoute();
+        else if (c.startsWith("route_to:")) routeToGameCursor(c);
         else if (window.DZPeerBar && DZPeerBar.command(c)) continue;
         else if (c === "map_side") toggleSide(!UI.side);
         else if (c === "map_zin" && map) map.zoomIn();

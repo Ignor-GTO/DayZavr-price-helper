@@ -1101,6 +1101,8 @@ class App:
         self.capture = None      # какую клавишу сейчас назначают
         self.skip_up = None
         keyboard.hook(self.on_key)
+        if map_bridge:
+            threading.Thread(target=self.watch_map_click, daemon=True, name="MapClick").start()
 
         if has_russian_ocr():
             self.status(f"Готово. В таблице {len(self.book.rows)} строк.")
@@ -1957,6 +1959,41 @@ class App:
         except Exception as ex:
             log(f"key: {ex}")
 
+    def watch_map_click(self):
+        """Ctrl + средняя кнопка мыши на открытой игровой карте: маршрут до точки под курсором."""
+        was = False
+        busy = threading.Event()
+
+        def work(im, game_h):
+            try:
+                msg = map_bridge.route_to_cursor(im, game_h)
+                if msg:
+                    self.q.put(("cursor_route", msg))
+            except Exception:
+                log(traceback.format_exc())
+            finally:
+                busy.clear()
+
+        while True:
+            time.sleep(0.01)
+            try:
+                mid = bool(user32.GetAsyncKeyState(0x04) & 0x8000)
+                pressed, was = mid and not was, mid
+                if not pressed or busy.is_set() or self.interactive:
+                    continue
+                if not user32.GetAsyncKeyState(0x11) & 0x8000:
+                    continue
+                rect = game_rect()
+                if not rect:
+                    continue
+                im = map_bridge.grab_map_footer(rect)
+                busy.set()
+                threading.Thread(target=work, args=(im, rect[3]), daemon=True).start()
+            except Exception as ex:
+                busy.clear()
+                log(f"map click: {ex}")
+                time.sleep(1)
+
     def keys_info(self, text=None, color=None):
         color = color or MUTE
         self.lbl_keys.config(fg=color, text=text or "Нажмите на кнопку справа, затем на клавишу.")
@@ -2357,6 +2394,8 @@ class App:
                         self.ask_sync()
                 elif isinstance(cmd, tuple) and cmd[0] == "key":
                     self.take_key(*cmd[1:])
+                elif isinstance(cmd, tuple) and cmd[0] == "cursor_route":
+                    self.say(cmd[1], OK if cmd[1].startswith("Маршрут") else WARN)
                 elif isinstance(cmd, tuple) and cmd[0] == "update":
                     self.show_update(*cmd[1:])
                 elif isinstance(cmd, tuple):

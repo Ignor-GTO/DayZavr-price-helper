@@ -2081,6 +2081,19 @@ function routeFromMe3D(x, z) {
   gps3D.routeAt = { x: me.x, z: me.z, t: performance.now() };
   rebuildRoute3D();
 }
+// Ctrl + средняя кнопка на игровой карте: «route_to:x:z:мойX:мойZ»
+function routeToGameCursor3D(cmd) {
+  const [x, z, mx, mz] = cmd.split(':').slice(1).map(Number);
+  if (![x, z, mx, mz].every(Number.isFinite)) return;
+  gps3D.reach = {};
+  if (gps3D.course) gps3D.course.wrongAt = 0;
+  route3D.pts = [{ x: mx, z: mz }, { x, z }];
+  route3D.fromMe = true;
+  route3D.off = false;
+  gps3D.routeAt = { x: mx, z: mz, t: performance.now() };
+  rebuildRoute3D();
+  toast(`🚩 Маршрут до ${x} ${z}`);
+}
 // Стереть маршрут с экрана: линия, маяки, карточка, подсказка в игре
 function wipeRoute3D() {
   route3DRes = null;
@@ -3087,6 +3100,7 @@ async function pollCmds3D() {
       else if (c === 'gps_on' || c === 'gps_off') toast(c === 'gps_on' ? '📡 Live GPS включён' : '📡 Live GPS выключен');
       else if (c === 'map_route') toggleRoute3D();
       else if (c === 'map_alt') switchAltRoute3D();
+      else if (c.startsWith('route_to:')) routeToGameCursor3D(c);
       else if (c === 'gps_start' || c === 'gps_stop') {
         if (gps3D.on !== (c === 'gps_start')) toggleGps3D();
         else ping3D(gps3D.on ? '/api/gps/start' : '/api/gps/stop');

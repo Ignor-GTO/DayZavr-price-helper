@@ -198,6 +198,32 @@ def push_cmd(cmd: str) -> None:
         _CMDS.append(cmd)
 
 
+def grab_map_footer(rect):
+    """Снимок подвала игровой карты. Делается сразу при нажатии, пока курсор не сдвинулся."""
+    from PIL import Image
+    import mss
+    with mss.MSS() as sct:
+        raw = sct.grab(lt.cursor_box(rect))
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+
+def route_to_cursor(im, game_h: int) -> str:
+    """Строит на нашей карте маршрут от игрока до точки под курсором игровой карты.
+    "" — игровая карта закрыта, иначе текст для панели."""
+    me, pos = asyncio.run(lt.read_cursor_coords(im, game_h))
+    if me is None:
+        return ""
+    if pos is None:
+        return "Не удалось прочитать координаты курсора"
+    window = _map_window()
+    if not window and _remote_leads(window) and time.time() - _REMOTE_SEEN >= 2.5:
+        return "Сначала открой карту DayzHelper"
+    x, z = (int(round(v)) for v in pos)
+    mx, mz = (int(round(v)) for v in me)
+    push_cmd(f"route_to:{x}:{z}:{mx}:{mz}")
+    return f"Маршрут до {x} {z}"
+
+
 def _remote_cmds(query: dict) -> dict:
     """Команды для устройства с трансляцией. Каждое помнит свой номер, поэтому их может быть несколько."""
     global _REMOTE_SEEN
