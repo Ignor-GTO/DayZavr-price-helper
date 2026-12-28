@@ -1106,15 +1106,13 @@ async function renderTiles() {
 }
 
 // ---------------- метки, сетка, тиры и фильтры (синхронизированы с 2D-картой) ----------------
-const USAGE = {
-  Military: ['Военные', '#ff4d4d'], Police: ['Полиция', '#4d8dff'], Medic: ['Медицина', '#ff7ab8'],
-  Firefighter: ['Пожарные', '#ff9533'], Prison: ['Тюрьма', '#b0b0b0'], Hunting: ['Охота', '#46c878'],
-  Industrial: ['Промзона', '#d8b24a'], Farm: ['Фермы', '#a8dc5a'], School: ['Школы', '#b08cff'],
-  Office: ['Офисы', '#5ad6dc'], Town: ['Город', '#f2ead2'], Village: ['Деревня', '#cbb88f'],
-  Coast: ['Побережье', '#6cc0ff'], Lunapark: ['Парк аттракционов', '#ff5ad7'],
-  Historical: ['Исторические', '#d79e6e'], ContaminatedArea: ['Заражённая зона', '#c4ff3a'],
-  SeasonalEvent: ['Праздничные', '#ffffff'],
-};
+const USAGE = Object.fromEntries(Object.entries({
+  Military: 'Военные', MilitaryEast: 'Военные (восток)', MilitaryWest: 'Военные (запад)', Police: 'Полиция',
+  Medic: 'Медицина', Firefighter: 'Пожарные', Prison: 'Тюрьма', Hunting: 'Охота', Industrial: 'Промзона',
+  Farm: 'Фермы', School: 'Школы', Office: 'Офисы', Town: 'Город', Village: 'Деревня', Coast: 'Побережье',
+  Lunapark: 'Парк аттракционов', Historical: 'Исторические', ContaminatedArea: 'Заражённая зона',
+  SeasonalEvent: 'Праздничные', Special: 'Особые', Underground: 'Подземелья',
+}).map(([u, label]) => [u, [label, window.DZIcons.colors[u]]]));
 const USAGE_SECTIONS = [
   ['Военные и силовые', ['Military', 'Police', 'Prison', 'Firefighter']],
   ['Медицина', ['Medic']],
@@ -1422,11 +1420,8 @@ function rebuildMarkers() {
       if (!u) continue;
       if (F.cats.size && !pr.cats.some(c => F.cats.has(c))) continue;
       const el = document.createElement('div');
-      el.className = 'm-pin m-loot';
-      el.innerHTML = window.DZIcons.usage(u, (USAGE[u] && USAGE[u][1]) || '#fff') || '●';
-      el.style.color = (USAGE[u] && USAGE[u][1]) || '#fff';
-      el.style.fontSize = '11px';
-      el.style.padding = '2px 4px';
+      el.className = 'm-pin m-loot m-loot-ico';
+      el.innerHTML = window.DZIcons.loot(window.DZIcons.building(pr, u), (USAGE[u] && USAGE[u][1]) || '#ccc');
       el.style.display = 'none';
       const uNames = pr.usage.map(x => (USAGE[x] && USAGE[x][0]) || x).join(', ');
       el.title = `${pr.name.toLowerCase()} · ${uNames} · клик — список лута`;

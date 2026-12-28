@@ -398,7 +398,7 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .bp-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; padding: 8px 10px 4px; }
 .bp-tag {
   font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
-  padding: 2px 7px; border-radius: 3px; color: #111;
+  padding: 2px 7px; border-radius: 3px; color: #fff;
 }
 .bp-search { padding: 6px 10px; }
 .bp-list { flex: 1; overflow-y: auto; padding: 0 0 14px; }
@@ -430,17 +430,16 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 #app.paper .place.Marine { color: #1f5f99; }
 .paper .ruler-x, .paper .ruler-y { color: #222; text-shadow: 0 0 3px #fff, 0 0 2px #fff; }
 
-/* значки ванильной карты: форма из файла игры, цвет задаёт background */
-.dz-m { display: inline-block; width: 16px; height: 16px; vertical-align: middle; pointer-events: none;
-  -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
-.dz-plate { display: inline-grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; border-radius: 50%;
-  background: #efe6cf; border: 1px solid #000; color: #000; font-size: 14px; line-height: 1; vertical-align: middle; }
-.ico .dz-plate { width: 18px; height: 18px; font-size: 11px; }
-.ico .dz-plate .dz-m { width: 12px; height: 12px; }
+/* значки карты: цветной кружок со светлым ободком, рисунок задаёт маска из icons.js */
+.dz-m { display: block; position: absolute; inset: 15%; pointer-events: none;
+  -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+.dz-plate { position: relative; display: inline-grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; border-radius: 50%;
+  border: 2px solid #f7f3e3; box-shadow: 0 0 0 1px rgba(0,0,0,.55); color: #f7f3e3; font-size: 13px; line-height: 1; vertical-align: middle; }
+.ico .dz-plate { width: 18px; height: 18px; border-width: 1.5px; font-size: 10px; }
 .ev-icon { width: 24px; height: 24px; transform: translate(-12px, -12px); }
 #map.nav-rot .ev-icon { transform: translate(-12px, -12px) rotate(var(--map-rot, 0deg)); }
-.z-lt3 .ev-icon .dz-plate { width: 16px; height: 16px; margin: 4px; font-size: 9px; }
-.z-lt3 .ev-icon .dz-m { width: 11px; height: 11px; }
+.z-lt3 .ev-icon .dz-plate { width: 16px; height: 16px; margin: 4px; border-width: 1.5px; font-size: 9px; }
 .mark { position: relative; width: 0; height: 0; transform-origin: 0 0; }
 .pin { width: 28px; height: 28px; border-radius: 50% 50% 50% 0; transform: translate(-14px, -32px) rotate(-45deg);
   border: 2px solid #fff; box-shadow: 0 2px 6px #000a; display: grid; place-items: center; }

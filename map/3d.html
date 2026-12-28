@@ -197,13 +197,15 @@
   .m-place.City { font-size: 13px; color: #fff4d2; }
   .m-place.Local, .m-place.Hill, .m-place.Marine { font-size: 11px; color: #cfe0f0; font-weight: 500; }
   .m-ev { position: absolute; left: 0; top: 0; line-height: 0; will-change: transform; }
-  .dz-m { display: inline-block; width: 16px; height: 16px; vertical-align: middle; pointer-events: none;
-    -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
-  .dz-plate { display: inline-grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; border-radius: 50%;
-    background: #efe6cf; border: 1px solid #000; color: #000; font-size: 14px; line-height: 1; vertical-align: middle; }
-  .ico .dz-plate { width: 18px; height: 18px; font-size: 11px; }
-  .ico .dz-plate .dz-m { width: 12px; height: 12px; }
-  .m-loot .dz-m { width: 15px; height: 15px; }
+  .dz-m { display: block; position: absolute; inset: 15%; pointer-events: none;
+    -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+  .dz-plate { position: relative; display: inline-grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; border-radius: 50%;
+    border: 2px solid #f7f3e3; box-shadow: 0 0 0 1px rgba(0,0,0,.55); color: #f7f3e3; font-size: 13px; line-height: 1; vertical-align: middle; }
+  .ico .dz-plate { width: 18px; height: 18px; border-width: 1.5px; font-size: 10px; }
+  .dz-flat { display: inline-block; width: 20px; height: 20px; vertical-align: middle; }
+  .dz-dot { display: inline-block; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%;
+    border: 1px solid #f7f3e3; box-shadow: 0 0 0 1px rgba(0,0,0,.5); vertical-align: middle; }
   .m-pin {
     position: absolute; left: 0; top: 0; white-space: nowrap;
     font-size: 13px; line-height: 1; padding: 2px 6px; border-radius: 10px;
@@ -244,6 +246,9 @@
   .m-pin.m-user .m-tip small { display: block; font-size: 11px; color: var(--mute); }
   .m-pin.m-loot { pointer-events: auto; cursor: pointer; transition: transform 0.1s ease; }
   .m-pin.m-loot:hover { border-color: #fff; background: rgba(45, 58, 72, 0.96); z-index: 20; }
+  .m-pin.m-loot-ico, .m-pin.m-loot-ico:hover { padding: 2px; background: none; border: 0; line-height: 0; text-shadow: none; }
+  .m-pin.m-loot-ico:hover { filter: brightness(1.3); }
+  .m-loot-ico .dz-plate { width: 20px; height: 20px; border-width: 1.5px; }
   .m-pin.m-loot-hi { color: #ffe08a !important; text-shadow: 0 0 6px #ff7a2f; font-size: 16px !important; }
 
   /* ---------- карточка здания в 3D ---------- */
@@ -485,12 +490,12 @@
 <script src="app/router.js?v=13"></script>
 <script src="app/update_live.js?v=2"></script>
 <script src="app/version.js?v=3"></script>
-<script src="app/icons.js?v=2"></script>
+<script src="app/icons.js?v=3"></script>
 <script src="app/share_sync.js?v=3"></script>
 <script src="app/marks_sync.js?v=4"></script>
 <script src="app/peers.js?v=4"></script>
 <script src="app/peers_bar.js?v=2"></script>
 <script src="app/nick.js?v=1"></script>
-<script type="module" src="app/3d.js?v=45"></script>
+<script type="module" src="app/3d.js?v=46"></script>
 </body>
 </html>

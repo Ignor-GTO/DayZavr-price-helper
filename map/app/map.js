@@ -18,15 +18,13 @@
   };
 
   // ---------- справочники ----------
-  const USAGE = {
-    Military: ["Военные", "#ff4d4d"], Police: ["Полиция", "#4d8dff"], Medic: ["Медицина", "#ff7ab8"],
-    Firefighter: ["Пожарные", "#ff9533"], Prison: ["Тюрьма", "#b0b0b0"], Hunting: ["Охота", "#46c878"],
-    Industrial: ["Промзона", "#d8b24a"], Farm: ["Фермы", "#a8dc5a"], School: ["Школы", "#b08cff"],
-    Office: ["Офисы", "#5ad6dc"], Town: ["Город", "#f2ead2"], Village: ["Деревня", "#cbb88f"],
-    Coast: ["Побережье", "#6cc0ff"], Lunapark: ["Парк аттракционов", "#ff5ad7"],
-    Historical: ["Исторические", "#d79e6e"], ContaminatedArea: ["Заражённая зона", "#c4ff3a"],
-    SeasonalEvent: ["Праздничные", "#ffffff"],
-  };
+  const USAGE = Object.fromEntries(Object.entries({
+    Military: "Военные", MilitaryEast: "Военные (восток)", MilitaryWest: "Военные (запад)", Police: "Полиция",
+    Medic: "Медицина", Firefighter: "Пожарные", Prison: "Тюрьма", Hunting: "Охота", Industrial: "Промзона",
+    Farm: "Фермы", School: "Школы", Office: "Офисы", Town: "Город", Village: "Деревня", Coast: "Побережье",
+    Lunapark: "Парк аттракционов", Historical: "Исторические", ContaminatedArea: "Заражённая зона",
+    SeasonalEvent: "Праздничные", Special: "Особые", Underground: "Подземелья",
+  }).map(([u, label]) => [u, [label, DZIcons.colors[u]]]));
   // разделы построек (как на iZurvive / xam.nu)
   const USAGE_SECTIONS = [
     ["Военные и силовые", ["Military", "Police", "Prison", "Firefighter"]],
@@ -489,12 +487,12 @@
   $("#bp-close").onclick = () => { $("#bp-3d").src = "about:blank"; $("#bldg-panel").hidden = true; setTimeout(() => map && map.invalidateSize(), 50); };
   $("#bp-filter").oninput = renderBuildingLoot;
 
-  // Точка лута с ванильным значком. Рисуется на том же холсте: зданий тысячи, отдельные элементы тормозили бы.
+  // Точка лута со значком. Рисуется на том же холсте: зданий тысячи, отдельные элементы тормозили бы.
   const LootIcon = L.CircleMarker.extend({
     _updatePath() {
       const r = this._renderer;
       if (!r._drawing || this._empty()) return;
-      const s = this.options.size + 3;
+      const s = this.options.size;
       r._ctx.globalAlpha = 1;
       r._ctx.drawImage(this.options.img, this._point.x - s / 2, this._point.y - s / 2, s, s);
     },
@@ -509,25 +507,28 @@
     if (!UI.usages.length) return;
     const on = new Set(UI.usages);
     const cats = new Set(UI.cats);
-    // Холст один на всё время: новый на каждый масштаб оставался на карте, и за поездку их копились десятки.
-    const renderer = lootLayer._canvas || (lootLayer._canvas = L.canvas({ padding: 0.3 }));
+    // Общий холст карты: отдельный холст перекрывался маршрутом, и постройки переставали нажиматься.
+    const renderer = map.getRenderer(lootLayer);
+    const size = r < 2 ? 0 : r < 4 ? 14 : r < 6 ? 18 : 22;   // издалека значок не разобрать, там точки
+    const icons = [];
     for (const at of D.loot) {
       const p = D.lootProtos[at[2]];
       const u = p.usage.find((x) => on.has(x));
       if (!u) continue;
       if (cats.size && !p.cats.some((c) => cats.has(c))) continue;
-      const color = (USAGE[u] || [0, "#ccc"])[1];
-      const size = r < 2 ? 0 : r < 4 ? 11 : r < 6 ? 14 : 18;   // издалека значок не разобрать, там точки
-      const img = size && DZIcons.canvas(u, color, size);
+      const b = DZIcons.building(p, u);
+      const color = b && b.color !== "#fff" ? b.color : (USAGE[u] || [0, "#ccc"])[1];
+      const img = size && b && !(b.minor && size < 18) && DZIcons.canvas(b, size);
       if (img) {
-        new LootIcon(toLL(at[0], at[1]), { renderer, radius: size / 2, weight: 1, img, size, proto: p, at }).addTo(lootLayer);
+        icons.push(new LootIcon(toLL(at[0], at[1]), { renderer, radius: size / 2, weight: 1, img, size, proto: p, at }));
         continue;
       }
       L.circleMarker(toLL(at[0], at[1]), {
-        renderer, radius: r, color: "#000", weight: 1, opacity: 0.7,
-        fillColor: color, fillOpacity: 0.9, proto: p, at,
+        renderer, radius: r, color: "#f7f3e3", weight: 1, opacity: 0.85,
+        fillColor: color, fillOpacity: 0.95, proto: p, at,
       }).addTo(lootLayer);
     }
+    for (const ic of icons) ic.addTo(lootLayer);   // значки поверх точек
   }
 
   // ---------- события и зоны ----------
