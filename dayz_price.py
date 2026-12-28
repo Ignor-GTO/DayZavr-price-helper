@@ -229,6 +229,18 @@ def make_overlay(win, through=True, quiet=None):
         user32.SetWindowLongW(h, -20, new)
 
 
+def shell_window(h):
+    """Панель задач и рабочий стол: клик по ним не считается уходом в другую программу."""
+    if not h:
+        return False
+    buf = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(h, buf, 64)
+    return buf.value in (
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland", "Progman", "WorkerW",
+    )
+
+
 def is_ours(h):
     pid = ctypes.c_ulong()
     user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
@@ -1575,8 +1587,11 @@ class App:
     def watch_nav(self):
         try:
             state = map_bridge.nav_state() if map_bridge else {"on": False}
-            self.nav_area = dayz_rect()
-            if map_bridge and self.interactive and self.tab != "main":
+            front = user32.GetForegroundWindow()
+            # Стрелка только пока впереди игра или наше окно. Иначе она висит поверх чужих программ.
+            over_game = game_rect() is not None or bool(front and is_ours(front))
+            self.nav_area = dayz_rect() if over_game else None
+            if map_bridge and self.interactive and self.tab != "main" and over_game:
                 state = self.nav_sample(state)
                 self.nav_area = self.nav_area or self.area()
             show = bool(state.get("on") and self.nav_area)
@@ -2288,6 +2303,28 @@ class App:
             except Exception:
                 pass
         self.tray.run_detached(ready)
+        self.root.after(4000, self.keep_tray)
+
+    def keep_tray(self):
+        """Windows иногда снимает значок, а программа продолжает работать. Возвращаем его на место."""
+        try:
+            icon = self.tray
+            hwnd_tray = getattr(icon, "_hwnd", None) if icon else None
+            if icon and hwnd_tray and icon.visible:
+                from pystray._util import win32
+                note = win32.NOTIFYICONDATAW()
+                note.cbSize = ctypes.sizeof(note)
+                note.hWnd = hwnd_tray
+                # pystray передаёт номер значка мимо поля структуры, поэтому Windows знает его как 0.
+                note.uID = 0
+                note.uFlags = win32.NIF_TIP
+                note.szTip = icon.title or ""
+                if not win32.Shell_NotifyIcon(win32.NIM_MODIFY, note):
+                    icon._show()
+        except Exception as e:
+            log(f"tray: {e}")
+        if self.tray:
+            self.root.after(4000, self.keep_tray)
 
     # ---------- всплывающее окошко ----------
     def toggle_map_gps(self):
@@ -2326,8 +2363,9 @@ class App:
                 self.game, self.game_hwnd = rect, front
             elif not (self.interactive and front and is_ours(front)):
                 self.game = None
-            if self.interactive and not self.dialog and not self.hold_menu and not rect and front \
-                    and not is_ours(front) and time.time() - self.opened_at > 1:
+            foreign = bool(front and not is_ours(front) and not shell_window(front) and not rect)
+            if self.interactive and not self.dialog and foreign and time.time() - self.opened_at > 2:
+                self.hold_menu = False
                 self.set_interactive(False)  # переключились в другую программу
             if (not self.allowed() and self.win.winfo_viewable()
                     and not (self.interactive and time.time() < self.sample_until)):
